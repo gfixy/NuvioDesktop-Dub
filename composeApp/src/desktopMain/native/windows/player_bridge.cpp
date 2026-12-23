@@ -1930,9 +1930,16 @@ private:
                 setMpvOptionStringLocked("demuxer-lavf-o", lavfOptions.c_str());
             }
             // The picked audio source is an external audio-only file: its video tracks are
-            // never loaded, so the picture always stays the video source.
+            // never loaded, so the picture always stays the video source. mpv reads the
+            // comma separated list option, so escape commas and backslashes in the URL.
             if (!sourceAudioUrl.empty()) {
-                setMpvOptionStringLocked("audio-files-append", sourceAudioUrl.c_str());
+                std::string escapedAudioUrl;
+                escapedAudioUrl.reserve(sourceAudioUrl.size());
+                for (char c : sourceAudioUrl) {
+                    if (c == '\\' || c == ',') escapedAudioUrl.push_back('\\');
+                    escapedAudioUrl.push_back(c);
+                }
+                setMpvOptionStringLocked("audio-files", escapedAudioUrl.c_str());
             }
 
             int initResult = api.initialize(mpv);

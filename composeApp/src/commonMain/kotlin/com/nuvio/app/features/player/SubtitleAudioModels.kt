@@ -16,6 +16,7 @@ data class AudioTrack(
     val label: String,
     val language: String? = null,
     val isSelected: Boolean = false,
+    val isExternal: Boolean = false,
 )
 
 data class SubtitleTrack(

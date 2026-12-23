@@ -374,6 +374,18 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         if (!playbackSnapshot.isLoading) loadChaptersIfNeeded()
     }
 
+    // The external audio file of a picked audio source can arrive after the video tracks;
+    // keep looking for its track until it is selected.
+    LaunchedEffect(playerController, audioSourceAutoSelectPending, activeSourceAudioUrl) {
+        if (playerController == null || !audioSourceAutoSelectPending) return@LaunchedEffect
+        repeat(40) {
+            refreshTracks()
+            if (!audioSourceAutoSelectPending) return@LaunchedEffect
+            delay(250)
+        }
+        if (audioSourceAutoSelectPending) audioSourceAutoSelectPending = false
+    }
+
     LaunchedEffect(
         playerController,
         playbackSnapshot.isLoading,

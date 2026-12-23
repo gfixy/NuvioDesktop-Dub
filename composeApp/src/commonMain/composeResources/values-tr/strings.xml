@@ -367,6 +367,7 @@
     <string name="compose_player_audio_tracks">Ses parçaları</string>
     <string name="player_audio_source_title">Ses kaynağı</string>
     <string name="player_video_source_title">Görüntü kaynağı</string>
+    <string name="player_video_source_button">Görüntü</string>
     <string name="player_audio_source_default">Videonun kendi sesi</string>
     <string name="player_audio_source_auto_synced">Ses kaynağı otomatik senkronlandı (%1$d ms)</string>
     <string name="player_audio_source_unavailable">Bu kaynak ses kaynağı olarak kullanılamaz.</string>

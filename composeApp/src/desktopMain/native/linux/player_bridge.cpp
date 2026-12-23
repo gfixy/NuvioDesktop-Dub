@@ -2079,9 +2079,16 @@ JNIEXPORT jlong JNICALL NP(create)(
             mpv_set_option_string(m, "demuxer-lavf-o", lavf.c_str());
         }
         // The picked audio source is an external audio-only file: its video tracks are
-        // never loaded, so the picture always stays the video source.
+        // never loaded, so the picture always stays the video source. mpv reads the
+        // comma separated list option, so escape commas and backslashes in the URL.
         if (!audioFileUrl.empty()) {
-            mpv_set_option_string(m, "audio-files-append", audioFileUrl.c_str());
+            std::string escapedAudioUrl;
+            escapedAudioUrl.reserve(audioFileUrl.size());
+            for (char c : audioFileUrl) {
+                if (c == '\\' || c == ',') escapedAudioUrl.push_back('\\');
+                escapedAudioUrl.push_back(c);
+            }
+            mpv_set_option_string(m, "audio-files", escapedAudioUrl.c_str());
         }
         if (initialPositionMs > 0 || initialProgressFraction > 0) {
             std::string start = initialPositionMs > 0

@@ -1820,9 +1820,18 @@ static void setMpvOptionString(mpv_handle *mpv, const char *name, const char *va
         setMpvOptionString(_mpv, "demuxer-lavf-o", lavfOptions.UTF8String);
     }
     // The picked audio source is an external audio-only file: its video tracks are
-    // never loaded, so the picture always stays the video source.
+    // never loaded, so the picture always stays the video source. mpv reads the
+    // comma separated list option, so escape commas and backslashes in the URL.
     if (sourceAudioUrl.length > 0) {
-        setMpvOptionString(_mpv, "audio-files-append", sourceAudioUrl.UTF8String);
+        const char *rawAudioUrl = sourceAudioUrl.UTF8String;
+        std::string escapedAudioUrl;
+        if (rawAudioUrl) {
+            for (const char *p = rawAudioUrl; *p; ++p) {
+                if (*p == '\\' || *p == ',') escapedAudioUrl.push_back('\\');
+                escapedAudioUrl.push_back(*p);
+            }
+        }
+        setMpvOptionString(_mpv, "audio-files", escapedAudioUrl.c_str());
     }
 
     int initResult = mpv_initialize(_mpv);

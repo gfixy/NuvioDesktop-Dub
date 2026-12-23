@@ -98,8 +98,6 @@ const audioPanelTitle = document.getElementById("audioPanelTitle");
 const audioTrackList = document.getElementById("audioTrackList");
 const audioSourceTitle = document.getElementById("audioSourceTitle");
 const audioSourceList = document.getElementById("audioSourceList");
-const videoSourceTitle = document.getElementById("videoSourceTitle");
-const videoSourceList = document.getElementById("videoSourceList");
 const audioTracksTitle = document.getElementById("audioTracksTitle");
 const subtitleTrackList = document.getElementById("subtitleTrackList");
 const subtitlePanelTitle = document.getElementById("subtitlePanelTitle");
@@ -370,7 +368,6 @@ let state = {
   sourceFilters: [],
   sourceItems: [],
   audioSourceTitle: "Audio source",
-  videoSourceTitle: "Video source",
   audioSourceDefaultLabel: "Video's own audio",
   audioTracksPanelTitle: "Audio Tracks",
   episodeItems: [],
@@ -1271,9 +1268,8 @@ const appendAudioSourceRow = (container, { label, subtitle, selected, disabled, 
 };
 
 const renderAudioSourceSections = () => {
-  if (!audioSourceList || !videoSourceList) return;
+  if (!audioSourceList) return;
   if (audioSourceTitle) audioSourceTitle.textContent = state.audioSourceTitle || "Audio source";
-  if (videoSourceTitle) videoSourceTitle.textContent = state.videoSourceTitle || "Video source";
   if (audioTracksTitle) audioTracksTitle.textContent = state.audioTracksPanelTitle || "Audio Tracks";
   const sources = normalizeItems(state.sourceItems);
   const hasActiveAudioSource = sources.some(item => Boolean(item.isAudioSource));
@@ -1302,28 +1298,10 @@ const renderAudioSourceSections = () => {
       state.sourceIsLoading ? "Loading streams..." : (state.noStreamsLabel || "No streams found"),
     );
   }
-
-  videoSourceList.textContent = "";
-  sources.forEach(item => {
-    const index = Number(item.index) || 0;
-    appendAudioSourceRow(videoSourceList, {
-      label: item.label || "Stream",
-      subtitle: String(item.addonName || ""),
-      selected: Boolean(item.isCurrent),
-      disabled: item.isEnabled === false,
-      onClick: () => send("selectSource", index),
-    });
-  });
-  if (sources.length === 0) {
-    appendEmptyTrackState(
-      videoSourceList,
-      state.sourceIsLoading ? "Loading streams..." : (state.noStreamsLabel || "No streams found"),
-    );
-  }
 };
 
 const renderAudioTrackList = () => {
-  audioPanelTitle.textContent = state.audioTracksPanelTitle || "Audio Tracks";
+  audioPanelTitle.textContent = state.audioLabel || state.audioTracksPanelTitle || "Audio";
   renderAudioSourceSections();
   audioTrackList.textContent = "";
   const tracks = normalizeTracks(state.audioTracks);

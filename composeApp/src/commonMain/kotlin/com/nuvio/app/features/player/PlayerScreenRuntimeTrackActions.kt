@@ -239,7 +239,8 @@ private fun PlayerScreenRuntime.applyPendingAudioSourceTrack() {
     if (audioSourceUrl == activeSourceUrl) return
     val controller = playerController ?: return
     if (audioTracks.isEmpty()) return
-    val track = audioTracks.lastOrNull() ?: return
+    // The picked audio source is an external audio file; wait until mpv has loaded its tracks.
+    val track = audioTracks.lastOrNull { it.isExternal } ?: return
     audioSourceAutoSelectPending = false
     isUserExplicitAudioSelection = true
     preferredAudioSelectionApplied = true
