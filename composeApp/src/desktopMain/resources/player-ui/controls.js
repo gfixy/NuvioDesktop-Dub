@@ -96,6 +96,11 @@ const speedOptionList = document.getElementById("speedOptionList");
 const speedPanelTitle = document.getElementById("speedPanelTitle");
 const audioPanelTitle = document.getElementById("audioPanelTitle");
 const audioTrackList = document.getElementById("audioTrackList");
+const audioSourceTitle = document.getElementById("audioSourceTitle");
+const audioSourceList = document.getElementById("audioSourceList");
+const videoSourceTitle = document.getElementById("videoSourceTitle");
+const videoSourceList = document.getElementById("videoSourceList");
+const audioTracksTitle = document.getElementById("audioTracksTitle");
 const subtitleTrackList = document.getElementById("subtitleTrackList");
 const subtitlePanelTitle = document.getElementById("subtitlePanelTitle");
 const subtitleSyncStatus = document.getElementById("subtitleSyncStatus");
@@ -364,6 +369,10 @@ let state = {
   sourceIsLoading: false,
   sourceFilters: [],
   sourceItems: [],
+  audioSourceTitle: "Audio source",
+  videoSourceTitle: "Video source",
+  audioSourceDefaultLabel: "Video's own audio",
+  audioTracksPanelTitle: "Audio Tracks",
   episodeItems: [],
   episodeSeasons: [],
   episodeStreamsVisible: false,
@@ -1233,8 +1242,89 @@ const renderSpeedOptionList = () => {
   });
 };
 
+const appendAudioSourceRow = (container, { label, subtitle, selected, disabled, onClick }) => {
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = `track-row audio-track-row${selected ? " selected" : ""}${disabled ? " disabled" : ""}`;
+  row.disabled = Boolean(disabled);
+  row.addEventListener("click", event => {
+    event.stopPropagation();
+    if (disabled) return;
+    onClick();
+    window.setTimeout(closePlayerModal, 120);
+  });
+  const copy = document.createElement("span");
+  copy.className = "audio-track-copy";
+  const name = document.createElement("span");
+  name.className = "audio-track-name";
+  name.textContent = label;
+  copy.appendChild(name);
+  if (subtitle) {
+    const detail = document.createElement("span");
+    detail.className = "audio-track-language";
+    detail.textContent = subtitle;
+    copy.appendChild(detail);
+  }
+  row.appendChild(copy);
+  if (selected) row.appendChild(buildCheckIcon());
+  container.appendChild(row);
+};
+
+const renderAudioSourceSections = () => {
+  if (!audioSourceList || !videoSourceList) return;
+  if (audioSourceTitle) audioSourceTitle.textContent = state.audioSourceTitle || "Audio source";
+  if (videoSourceTitle) videoSourceTitle.textContent = state.videoSourceTitle || "Video source";
+  if (audioTracksTitle) audioTracksTitle.textContent = state.audioTracksPanelTitle || "Audio Tracks";
+  const sources = normalizeItems(state.sourceItems);
+  const hasActiveAudioSource = sources.some(item => Boolean(item.isAudioSource));
+
+  audioSourceList.textContent = "";
+  appendAudioSourceRow(audioSourceList, {
+    label: state.audioSourceDefaultLabel || "Video's own audio",
+    subtitle: "",
+    selected: !hasActiveAudioSource,
+    disabled: false,
+    onClick: () => send("selectAudioSource", -1),
+  });
+  sources.forEach(item => {
+    const index = Number(item.index) || 0;
+    appendAudioSourceRow(audioSourceList, {
+      label: item.label || "Stream",
+      subtitle: String(item.addonName || ""),
+      selected: Boolean(item.isAudioSource),
+      disabled: !item.canBeAudioSource,
+      onClick: () => send("selectAudioSource", index),
+    });
+  });
+  if (sources.length === 0) {
+    appendEmptyTrackState(
+      audioSourceList,
+      state.sourceIsLoading ? "Loading streams..." : (state.noStreamsLabel || "No streams found"),
+    );
+  }
+
+  videoSourceList.textContent = "";
+  sources.forEach(item => {
+    const index = Number(item.index) || 0;
+    appendAudioSourceRow(videoSourceList, {
+      label: item.label || "Stream",
+      subtitle: String(item.addonName || ""),
+      selected: Boolean(item.isCurrent),
+      disabled: item.isEnabled === false,
+      onClick: () => send("selectSource", index),
+    });
+  });
+  if (sources.length === 0) {
+    appendEmptyTrackState(
+      videoSourceList,
+      state.sourceIsLoading ? "Loading streams..." : (state.noStreamsLabel || "No streams found"),
+    );
+  }
+};
+
 const renderAudioTrackList = () => {
   audioPanelTitle.textContent = state.audioTracksPanelTitle || "Audio Tracks";
+  renderAudioSourceSections();
   audioTrackList.textContent = "";
   const tracks = normalizeTracks(state.audioTracks);
   if (tracks.length === 0) {
@@ -3266,6 +3356,7 @@ document.querySelectorAll("[data-command]").forEach(button => {
     }
     if (command === "audio") {
       openPlayerModal("audio");
+      send("ensureSources", 0);
       return;
     }
     if (command === "subtitles") {

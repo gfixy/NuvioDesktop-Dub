@@ -428,6 +428,10 @@
     <string name="compose_nav_settings">Settings</string>
     <string name="compose_nav_search">Search</string>
     <string name="compose_player_audio_tracks">Audio Tracks</string>
+    <string name="player_audio_source_title">Audio source</string>
+    <string name="player_video_source_title">Video source</string>
+    <string name="player_audio_source_default">Video's own audio</string>
+    <string name="player_audio_source_unavailable">This source cannot be used as an audio source.</string>
     <string name="compose_player_audio_delay">Audio Delay</string>
     <string name="compose_player_audio_amplification">Amplification</string>
     <string name="compose_player_audio_amplification_keep">Keep for next videos</string>

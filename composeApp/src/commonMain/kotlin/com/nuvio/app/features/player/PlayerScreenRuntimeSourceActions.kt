@@ -267,7 +267,8 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     )
     externalSubtitles = stream.externalSubtitles
     activeSourceUrl = p2pSentinelUrl(infoHash, stream.p2pFileIdx)
-    activeSourceAudioUrl = null
+    // The audio source picked in the player stays with the new video source.
+    audioSourceAutoSelectPending = activeAudioSourceStream != null
     activeSourceHeaders = emptyMap()
     activeSourceResponseHeaders = emptyMap()
     activeStreamType = null
@@ -322,7 +323,7 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
     activeSourceUrl = p2pSentinelUrl(infoHash, stream.p2pFileIdx)
     // A torrent is never an auto-selected source here, so the episode has nothing to fall back from.
     restartSourceFallback(activeSourceUrl, autoSelection = null)
-    activeSourceAudioUrl = null
+    clearPlayerAudioSource()
     activeSourceHeaders = emptyMap()
     activeSourceResponseHeaders = emptyMap()
     activeStreamType = null
@@ -387,7 +388,8 @@ internal fun PlayerScreenRuntime.switchToSource(
     }
     externalSubtitles = stream.externalSubtitles
     activeSourceUrl = url
-    activeSourceAudioUrl = null
+    // The audio source picked in the player stays with the new video source.
+    audioSourceAutoSelectPending = activeAudioSourceStream != null
     activeSourceHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request)
     activeSourceResponseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response)
     activeStreamType = stream.streamType
@@ -489,7 +491,7 @@ internal fun PlayerScreenRuntime.switchToEpisodeStream(
     externalSubtitles = stream.externalSubtitles
     activeSourceUrl = url
     restartSourceFallback(url, autoSelection)
-    activeSourceAudioUrl = null
+    clearPlayerAudioSource()
     activeSourceHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request)
     activeSourceResponseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response)
     activeStreamType = stream.streamType
@@ -532,7 +534,7 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
     externalSubtitles = DownloadSubtitles.localSubtitles(localFileUri)
     activeSourceUrl = localFileUri
     restartSourceFallback(activeSourceUrl, autoSelection = null)
-    activeSourceAudioUrl = null
+    clearPlayerAudioSource()
     activeSourceHeaders = emptyMap()
     activeSourceResponseHeaders = emptyMap()
     activeStreamType = null

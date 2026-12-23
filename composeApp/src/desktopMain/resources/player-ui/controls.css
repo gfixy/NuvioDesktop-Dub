@@ -2795,6 +2795,41 @@ button:disabled {
   gap: 6px;
 }
 
+.audio-rail-panel .audio-groups {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(620px, calc(100vh - clamp(120px, 18vh, 160px)));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  padding: 8px 0 20px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .3) transparent;
+}
+
+.audio-rail-panel .audio-groups::-webkit-scrollbar {
+  width: 6px;
+}
+
+.audio-rail-panel .audio-groups::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .3);
+}
+
+.audio-group-title {
+  padding: 8px 2px 4px;
+  color: rgba(255, 255, 255, .72);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.audio-rail-panel .audio-group .track-list {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+}
+
 
 .audio-rail-panel .track-list,
 .subtitle-rail-panel .track-list,

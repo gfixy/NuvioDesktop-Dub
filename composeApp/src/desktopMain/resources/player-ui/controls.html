@@ -318,7 +318,20 @@
       <section class="modal-layer player-rail-modal" id="audioModal" aria-label="Audio tracks" hidden>
         <div class="track-panel audio-rail-panel">
           <div class="track-header" id="audioPanelTitle">Audio tracks</div>
-          <div class="track-list" id="audioTrackList"></div>
+          <div class="audio-groups">
+            <section class="audio-group">
+              <div class="audio-group-title" id="audioSourceTitle">Audio source</div>
+              <div class="track-list" id="audioSourceList"></div>
+            </section>
+            <section class="audio-group">
+              <div class="audio-group-title" id="videoSourceTitle">Video source</div>
+              <div class="track-list" id="videoSourceList"></div>
+            </section>
+            <section class="audio-group">
+              <div class="audio-group-title" id="audioTracksTitle">Audio Tracks</div>
+              <div class="track-list" id="audioTrackList"></div>
+            </section>
+          </div>
         </div>
       </section>
       <section class="modal-layer player-rail-modal" id="subtitleModal" aria-label="Subtitles" hidden>

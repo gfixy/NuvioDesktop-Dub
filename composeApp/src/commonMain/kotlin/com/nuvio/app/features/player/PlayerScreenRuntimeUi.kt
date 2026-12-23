@@ -402,6 +402,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         p2pConsentCancelLabel = stringResource(Res.string.p2p_consent_cancel),
         speedPanelTitle = stringResource(Res.string.compose_player_speed),
         audioTracksPanelTitle = stringResource(Res.string.compose_player_audio_tracks),
+        audioSourceTitle = stringResource(Res.string.player_audio_source_title),
+        videoSourceTitle = stringResource(Res.string.player_video_source_title),
+        audioSourceDefaultLabel = stringResource(Res.string.player_audio_source_default),
         noAudioTracksLabel = stringResource(Res.string.compose_player_no_audio_tracks_available),
         subtitlesPanelTitle = stringResource(Res.string.compose_player_subtitles),
         subtitleLanguagesLabel = stringResource(Res.string.compose_player_languages),
@@ -1078,6 +1081,8 @@ private fun PlayerScreenRuntime.handlePlayerControlsAction(action: PlayerControl
         }
         PlayerControlsAction.Audio -> {
             refreshTracks()
+            // The audio panel also lists the other sources, so they must be loaded.
+            if (sourceStreamsState.groups.isEmpty()) prepareSourcesForPlayerControls()
             showAudioModal = true
         }
         PlayerControlsAction.Sources -> {
@@ -1150,11 +1155,27 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
         "reloadSources" -> {
             prepareSourcesForPlayerControls(forceRefresh = true)
         }
+        "ensureSources" -> {
+            if (sourceStreamsState.groups.isEmpty() && !sourceStreamsState.isAnyLoading) {
+                prepareSourcesForPlayerControls()
+            }
+        }
         "selectSource" -> {
             val streams = sourceStreamsState.groups.flatMap { it.streams }
             val stream = streams.getOrNull(value.toInt()) ?: return true
             if (requestP2pConsentForPlayerControls(stream = stream, episode = null)) return true
             switchToSource(stream)
+            playerControlsCloseModalsToken += 1
+        }
+        "selectAudioSource" -> {
+            val requested = value.toInt()
+            val stream = if (requested >= 0) {
+                sourceStreamsState.groups.flatMap { it.streams }.getOrNull(requested)
+            } else {
+                null
+            }
+            if (requested >= 0 && stream == null) return true
+            selectPlayerAudioSource(stream)
             playerControlsCloseModalsToken += 1
         }
         "selectEpisode" -> {
@@ -1258,6 +1279,7 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
                 "selectAudioTrack id=$requestedId index=$index tracks=${audioTracks.size} ${playerControlLogContext()}"
             }
             selectedAudioIndex = index
+            audioSourceAutoSelectPending = false
             persistAudioPreference(audioTracks.firstOrNull { it.index == index })
             playerController?.selectAudioTrack(index)
         }
@@ -1750,6 +1772,8 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
             showAddonLogo = showAddonLogo,
             isCurrent = isCurrentPlayerControlStream(stream),
             isEnabled = stream.isSelectableForPlayback(canResolveDebrid),
+            isAudioSource = isActiveAudioSourceStream(stream),
+            canBeAudioSource = stream.canBePlayerAudioSource(),
             badges = stream.badges.map {
                 PlayerControlSourceBadgeItem(
                     name = it.name,

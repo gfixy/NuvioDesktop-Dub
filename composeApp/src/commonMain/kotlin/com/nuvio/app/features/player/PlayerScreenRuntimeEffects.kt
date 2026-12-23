@@ -222,7 +222,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
                 ),
             )
             if (activeTorrentInfoHash == infoHash && activeTorrentFileIdx == requestedFileIdx) {
-                activeSourceAudioUrl = null
+                audioSourceAutoSelectPending = activeAudioSourceStream != null
                 activeSourceHeaders = emptyMap()
                 activeSourceResponseHeaders = emptyMap()
                 p2pResolvedSourceUrl = localUrl

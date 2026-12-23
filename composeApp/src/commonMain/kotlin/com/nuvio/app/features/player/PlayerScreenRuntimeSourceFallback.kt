@@ -40,7 +40,7 @@ internal fun PlayerScreenRuntime.playReplacementSource(stream: StreamItem, url: 
     UsenetPlayback.release(activeSourceUrl)
     externalSubtitles = stream.externalSubtitles
     activeSourceUrl = url
-    activeSourceAudioUrl = null
+    audioSourceAutoSelectPending = activeAudioSourceStream != null
     activeSourceHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request)
     activeSourceResponseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response)
     activeStreamType = stream.streamType

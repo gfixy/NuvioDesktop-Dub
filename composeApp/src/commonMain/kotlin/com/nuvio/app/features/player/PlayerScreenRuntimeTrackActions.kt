@@ -219,6 +219,7 @@ internal fun PlayerScreenRuntime.refreshTracks() {
     val preferredAudioTargets = preferredAudioLanguageTargets
 
     applyPreferredAudioTrack(preferredAudioTargets)
+    applyPendingAudioSourceTrack()
 
     if (subtitlePreferenceReady && (preferredAudioSelectionApplied || audioTracks.isEmpty())) {
         tryAutoSelectPreferredSubtitleFromAvailableTracks(preferredAudioTargets)
@@ -226,6 +227,24 @@ internal fun PlayerScreenRuntime.refreshTracks() {
 
     // The engine may have just switched: restore the selection captured before the switch.
     applyPendingEngineSwitchTrackPreference()
+}
+
+/**
+ * Selects the audio track that came from the picked audio source (the last stream group of the
+ * combined source) once the player has listed the tracks of both sources.
+ */
+private fun PlayerScreenRuntime.applyPendingAudioSourceTrack() {
+    if (!audioSourceAutoSelectPending) return
+    val audioSourceUrl = activeSourceAudioUrl?.takeIf { it.isNotBlank() } ?: return
+    if (audioSourceUrl == activeSourceUrl) return
+    val controller = playerController ?: return
+    if (audioTracks.isEmpty()) return
+    val track = audioTracks.lastOrNull() ?: return
+    audioSourceAutoSelectPending = false
+    isUserExplicitAudioSelection = true
+    preferredAudioSelectionApplied = true
+    selectedAudioIndex = track.index
+    controller.selectAudioTrack(track.index)
 }
 
 private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTracks(
