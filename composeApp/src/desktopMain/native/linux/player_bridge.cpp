@@ -1969,7 +1969,7 @@ JNIEXPORT jboolean JNICALL NP(initGtkEarly)(JNIEnv *, jobject) {
 }
 
 JNIEXPORT jlong JNICALL NP(create)(
-    JNIEnv *env, jobject /*thiz*/, jlong hostViewPtr, jstring sourceUrl,
+    JNIEnv *env, jobject /*thiz*/, jlong hostViewPtr, jstring sourceUrl, jstring sourceAudioUrl,
     jobjectArray headerLines, jstring lavfOptions, jboolean playWhenReady, jlong initialPositionMs,
     jfloat initialProgressFraction, jstring controlsPageUrl, jint decoderPriority,
     jboolean /*nvidiaRtxSuperResolutionEnabled*/, jboolean /*nvidiaRtxHdrEnabled*/, jobject eventSink) {
@@ -2011,6 +2011,7 @@ JNIEXPORT jlong JNICALL NP(create)(
     }
     // ClearKey keys for FFmpeg's DASH/MP4/HLS demuxers (see clearKeyLavfOptions). Never logged.
     const std::string lavf = lavfOptions ? jstringToUtf8(env, lavfOptions) : std::string();
+    const std::string audioFileUrl = sourceAudioUrl ? jstringToUtf8(env, sourceAudioUrl) : std::string();
 
     auto configure = [&](mpv_handle *m, const char *gpuCtx, const char *hwdec) {
         // Surface mpv's own diagnostics (drained by the event thread).
@@ -2076,6 +2077,11 @@ JNIEXPORT jlong JNICALL NP(create)(
         }
         if (!lavf.empty()) {
             mpv_set_option_string(m, "demuxer-lavf-o", lavf.c_str());
+        }
+        // The picked audio source is an external audio-only file: its video tracks are
+        // never loaded, so the picture always stays the video source.
+        if (!audioFileUrl.empty()) {
+            mpv_set_option_string(m, "audio-files-append", audioFileUrl.c_str());
         }
         if (initialPositionMs > 0 || initialProgressFraction > 0) {
             std::string start = initialPositionMs > 0

@@ -52,6 +52,7 @@ import kotlin.math.roundToInt
 internal typealias NativePlayerCreate = (
     Long,
     String,
+    String?,
     Array<String>,
     String,
     Boolean,
@@ -66,9 +67,9 @@ internal typealias NativePlayerCreate = (
 
 internal class NativePlayerController(
     private val host: NativePlayerHost,
-    private val nativeCreate: NativePlayerCreate = { hostViewPtr, source, headers, lavfOptions, playWhenReady, positionMs, fraction, controlsUrl, decoder, rtx, rtxHdr, sink ->
+    private val nativeCreate: NativePlayerCreate = { hostViewPtr, source, sourceAudio, headers, lavfOptions, playWhenReady, positionMs, fraction, controlsUrl, decoder, rtx, rtxHdr, sink ->
         NativePlayerBridge.ensureLoaded()
-        NativePlayerBridge.create(hostViewPtr, source, headers, lavfOptions, playWhenReady, positionMs, fraction, controlsUrl, decoder, rtx, rtxHdr, sink)
+        NativePlayerBridge.create(hostViewPtr, source, sourceAudio, headers, lavfOptions, playWhenReady, positionMs, fraction, controlsUrl, decoder, rtx, rtxHdr, sink)
     },
     private val nativeDispose: (Long) -> Unit = NativePlayerBridge::dispose,
     private val nativeSeekTo: (Long, Long) -> Unit = NativePlayerBridge::seekTo,
@@ -392,7 +393,9 @@ internal class NativePlayerController(
                 if (!releaseRequested && pendingSource === pending) pending.onError(error.message)
                 return
             }
-        val resolvedSource = mpvPlaybackSource(pending.sourceUrl, pending.sourceAudioUrl)
+        val resolvedSource = mpvPlaybackSource(pending.sourceUrl)
+        val resolvedAudioSource = mpvPlaybackAudioFile(pending.sourceAudioUrl)
+            ?.takeIf { it != resolvedSource }
 
         // Native create blocks until the player's own UI thread finishes initialising, and that
         // thread creates child windows of the AWT host, which needs the EDT to keep pumping
@@ -405,6 +408,7 @@ internal class NativePlayerController(
                     nativeCreate(
                         hostViewPtr,
                         resolvedSource,
+                        resolvedAudioSource,
                         pending.headerLines.toTypedArray(),
                         pending.lavfOptions,
                         pending.playWhenReady,

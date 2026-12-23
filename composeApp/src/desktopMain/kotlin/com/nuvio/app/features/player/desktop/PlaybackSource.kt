@@ -4,14 +4,17 @@ import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 
-internal fun mpvPlaybackSource(videoUrl: String, audioUrl: String?): String {
-    val video = videoUrl.toMpvPath()
-    if (audioUrl.isNullOrBlank() || audioUrl == videoUrl) return video
-    val audio = audioUrl.toMpvPath()
-    return "edl://${video.edlEntry()};!new_stream;${audio.edlEntry()}"
-}
+/**
+ * The video source is always the main file. A picked audio source is loaded as an external
+ * audio-only file, so its video tracks never replace the video of the video source.
+ */
+internal fun mpvPlaybackSource(videoUrl: String): String = videoUrl.toMpvPath()
 
-private fun String.edlEntry() = "!no_clip;%${encodeToByteArray().size}%$this"
+internal fun mpvPlaybackAudioFile(audioUrl: String?): String? {
+    val trimmed = audioUrl?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    return trimmed.toMpvPath()
+}
 
 private fun String.toMpvPath(): String {
     if (!startsWith("file:", ignoreCase = true)) return this

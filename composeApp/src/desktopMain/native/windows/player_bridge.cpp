@@ -903,6 +903,7 @@ public:
     void initialize(
         HWND host,
         const std::string &sourceUrl,
+        const std::string &sourceAudioUrl,
         const std::vector<std::string> &headerLines,
         bool playWhenReady,
         long long initialPositionMs,
@@ -928,8 +929,8 @@ public:
         auto initState = std::make_shared<InitializationState>();
         auto self = shared_from_this();
         uiThread = std::thread(
-            [self, sourceUrl, headerLines, playWhenReady, initialPositionMs, controlsUrl, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled, initState]() {
-                self->runNativeUiThread(sourceUrl, headerLines, playWhenReady, initialPositionMs, controlsUrl, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled, initState);
+            [self, sourceUrl, sourceAudioUrl, headerLines, playWhenReady, initialPositionMs, controlsUrl, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled, initState]() {
+                self->runNativeUiThread(sourceUrl, sourceAudioUrl, headerLines, playWhenReady, initialPositionMs, controlsUrl, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled, initState);
             }
         );
 
@@ -1537,6 +1538,7 @@ private:
 
     void runNativeUiThread(
         std::string sourceUrl,
+        std::string sourceAudioUrl,
         std::vector<std::string> headerLines,
         bool playWhenReady,
         long long initialPositionMs,
@@ -1548,7 +1550,7 @@ private:
     ) {
         std::string failure;
         try {
-            initializeOnNativeUiThread(sourceUrl, headerLines, playWhenReady, initialPositionMs, controlsUrl, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled);
+            initializeOnNativeUiThread(sourceUrl, sourceAudioUrl, headerLines, playWhenReady, initialPositionMs, controlsUrl, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled);
         } catch (const std::exception &error) {
             failure = error.what();
             cleanupUiResources();
@@ -1574,6 +1576,7 @@ private:
 
     void initializeOnNativeUiThread(
         const std::string &sourceUrl,
+        const std::string &sourceAudioUrl,
         const std::vector<std::string> &headerLines,
         bool playWhenReady,
         long long initialPositionMs,
@@ -1632,7 +1635,7 @@ private:
         }
 
         startWebView(controlsUrl);
-        startMpv(sourceUrl, headerLines, playWhenReady, initialPositionMs, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled);
+        startMpv(sourceUrl, sourceAudioUrl, headerLines, playWhenReady, initialPositionMs, decoderPriority, nvidiaRtxSuperResolutionEnabled, nvidiaRtxHdrEnabled);
         layoutNativeSubviews();
         if (!SetTimer(messageHwnd, NUVIO_TIMER_ID, 500, nullptr)) {
             throw std::runtime_error("Unable to start native player timer.");
@@ -1823,6 +1826,7 @@ private:
 
     void startMpv(
         const std::string &sourceUrl,
+        const std::string &sourceAudioUrl,
         const std::vector<std::string> &headerLines,
         bool playWhenReady,
         long long initialPositionMs,
@@ -1924,6 +1928,11 @@ private:
             }
             if (!lavfOptions.empty()) {
                 setMpvOptionStringLocked("demuxer-lavf-o", lavfOptions.c_str());
+            }
+            // The picked audio source is an external audio-only file: its video tracks are
+            // never loaded, so the picture always stays the video source.
+            if (!sourceAudioUrl.empty()) {
+                setMpvOptionStringLocked("audio-files-append", sourceAudioUrl.c_str());
             }
 
             int initResult = api.initialize(mpv);
@@ -2605,6 +2614,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_create(
     jobject,
     jlong hostViewPtr,
     jstring sourceUrl,
+    jstring sourceAudioUrl,
     jobjectArray headerLines,
     jstring lavfOptions,
     jboolean playWhenReady,
@@ -2618,6 +2628,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_create(
 ) {
     HWND hostHwnd = (HWND)(intptr_t)hostViewPtr;
     std::string sourceUrlText = jstringToUtf8(env, sourceUrl);
+    std::string sourceAudioUrlText = jstringToUtf8(env, sourceAudioUrl);
     std::vector<std::string> headerLineValues = jstringArrayToVector(env, headerLines);
     std::string controlsPageUrlText = jstringToUtf8(env, controlsPageUrl);
     JavaVM *javaVm = nullptr;
@@ -2650,6 +2661,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_create(
         player->initialize(
             hostHwnd,
             sourceUrlText,
+            sourceAudioUrlText,
             headerLineValues,
             playWhenReady == JNI_TRUE,
             initialPositionMs,

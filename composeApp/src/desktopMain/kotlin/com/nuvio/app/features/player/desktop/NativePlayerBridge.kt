@@ -57,6 +57,7 @@ internal object NativePlayerBridge {
     external fun create(
         hostViewPtr: Long,
         sourceUrl: String,
+        sourceAudioUrl: String?,
         headerLines: Array<String>,
         lavfOptions: String,
         playWhenReady: Boolean,

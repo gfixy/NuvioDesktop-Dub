@@ -130,6 +130,7 @@ static jstring javaStringFromNSString(JNIEnv *env, NSString *value) {
 @interface MpvWebPlayer : NSObject
 - (instancetype)initWithHostView:(NSView *)hostView
                        sourceUrl:(NSString *)sourceUrl
+                  sourceAudioUrl:(NSString *)sourceAudioUrl
                     headerLines:(NSArray<NSString *> *)headerLines
                      lavfOptions:(NSString *)lavfOptions
                    playWhenReady:(BOOL)playWhenReady
@@ -1186,6 +1187,7 @@ static void setMpvOptionString(mpv_handle *mpv, const char *name, const char *va
 
 - (instancetype)initWithHostView:(NSView *)hostView
                        sourceUrl:(NSString *)sourceUrl
+                  sourceAudioUrl:(NSString *)sourceAudioUrl
                     headerLines:(NSArray<NSString *> *)headerLines
                      lavfOptions:(NSString *)lavfOptions
                    playWhenReady:(BOOL)playWhenReady
@@ -1293,6 +1295,7 @@ static void setMpvOptionString(mpv_handle *mpv, const char *name, const char *va
     });
 
     [self startMpvWithSource:sourceUrl
+               sourceAudioUrl:sourceAudioUrl
                  headerLines:headerLines
                  lavfOptions:lavfOptions
                 playWhenReady:playWhenReady
@@ -1743,6 +1746,7 @@ static void setMpvOptionString(mpv_handle *mpv, const char *name, const char *va
 }
 
 - (void)startMpvWithSource:(NSString *)sourceUrl
+             sourceAudioUrl:(NSString *)sourceAudioUrl
                headerLines:(NSArray<NSString *> *)headerLines
                lavfOptions:(NSString *)lavfOptions
               playWhenReady:(BOOL)playWhenReady
@@ -1814,6 +1818,11 @@ static void setMpvOptionString(mpv_handle *mpv, const char *name, const char *va
     // ClearKey keys for FFmpeg's DASH/MP4/HLS demuxers (see clearKeyLavfOptions). Never logged.
     if (lavfOptions.length > 0) {
         setMpvOptionString(_mpv, "demuxer-lavf-o", lavfOptions.UTF8String);
+    }
+    // The picked audio source is an external audio-only file: its video tracks are
+    // never loaded, so the picture always stays the video source.
+    if (sourceAudioUrl.length > 0) {
+        setMpvOptionString(_mpv, "audio-files-append", sourceAudioUrl.UTF8String);
     }
 
     int initResult = mpv_initialize(_mpv);
@@ -3432,6 +3441,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_create(
     jobject /* bridge */,
     jlong hostViewPtr,
     jstring sourceUrl,
+    jstring sourceAudioUrl,
     jobjectArray headerLines,
     jstring lavfOptions,
     jboolean playWhenReady,
@@ -3474,6 +3484,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_create(
     }
 
     std::string source = jstringToString(env, sourceUrl);
+    std::string sourceAudio = sourceAudioUrl ? jstringToString(env, sourceAudioUrl) : std::string();
     std::string controls = jstringToString(env, controlsPageUrl);
     NSArray<NSString *> *headers = jstringArrayToNSArray(env, headerLines);
     std::string lavf = jstringToString(env, lavfOptions);
@@ -3484,6 +3495,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_create(
             player = [[MpvWebPlayer alloc]
                 initWithHostView:hostView
                     sourceUrl:[NSString stringWithUTF8String:source.c_str()]
+               sourceAudioUrl:[NSString stringWithUTF8String:sourceAudio.c_str()]
                     headerLines:headers
                      lavfOptions:[NSString stringWithUTF8String:lavf.c_str()]
                    playWhenReady:playWhenReady == JNI_TRUE
