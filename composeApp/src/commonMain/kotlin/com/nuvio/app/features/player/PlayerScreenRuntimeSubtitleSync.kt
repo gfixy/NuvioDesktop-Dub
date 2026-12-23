@@ -74,6 +74,15 @@ internal fun PlayerScreenRuntime.selectBuiltInSubtitleByUser(index: Int) {
     if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
 }
 
+/**
+ * Reloads the selected addon subtitle so a translation setting change takes effect right away:
+ * turning translation on swaps in the Turkish copy, turning it off brings the original back.
+ */
+internal fun PlayerScreenRuntime.reloadSelectedAddonSubtitleForTranslation() {
+    val subtitle = selectedAddonSubtitle?.takeIf { useCustomSubtitles } ?: return
+    attachSelectedAddonSubtitleWithAutoSync(subtitle.url)
+}
+
 internal fun PlayerScreenRuntime.selectAddonSubtitleByUser(addon: AddonSubtitle) {
     isUserExplicitSubtitleSelection = true
     selectedAddonSubtitleId = addon.selectionKey

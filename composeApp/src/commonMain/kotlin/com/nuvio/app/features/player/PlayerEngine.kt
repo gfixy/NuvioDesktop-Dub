@@ -345,6 +345,8 @@ data class PlayerControlsState(
     val subtitleSyncState: String = "",
     val subtitleSyncStateLabel: String = "",
     val subtitleSyncStatusTitle: String = "Auto sync status",
+    val subtitleTranslateLabel: String = "Translate to Turkish",
+    val autoTranslateSubtitlesEnabled: Boolean = true,
     val streamInfoLabel: String = "Stream info",
     val streamInfoSections: List<PlayerControlInfoSection> = emptyList(),
 )

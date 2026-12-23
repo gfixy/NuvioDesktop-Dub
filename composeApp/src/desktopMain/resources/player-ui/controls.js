@@ -107,6 +107,8 @@ const subtitleOptionsRailTitle = document.getElementById("subtitleOptionsRailTit
 const subtitleStyleRail = document.getElementById("subtitleStyleRail");
 const subtitleStyleRailTitle = document.getElementById("subtitleStyleRailTitle");
 const addonSubtitleList = document.getElementById("addonSubtitleList");
+const subtitleTranslateLabel = document.getElementById("subtitleTranslateLabel");
+const subtitleTranslateToggle = document.getElementById("subtitleTranslateToggle");
 const subtitleStylePanel = document.getElementById("subtitleStylePanel");
 const customSubtitleStyleSection = document.getElementById("customSubtitleStyleSection");
 const customSubtitleStyleLabel = document.getElementById("customSubtitleStyleLabel");
@@ -1493,6 +1495,7 @@ const renderSubtitleSelectionRails = () => {
   }
   subtitleTrackList.textContent = "";
   languages.forEach(appendSubtitleLanguageRow);
+  renderSubtitleTranslateToggle();
   addonSubtitleList.textContent = "";
   const activeOptions = options.filter(option => option.languageKey === activeSubtitleLanguageKey);
   if (activeSubtitleLanguageKey === "__off__") {
@@ -1741,6 +1744,17 @@ const renderSubtitleSyncStatus = () => {
   label.textContent = state.subtitleSyncStateLabel || "";
   text.append(title, label);
   subtitleSyncStatus.append(icon, text);
+};
+
+const renderSubtitleTranslateToggle = () => {
+  subtitleTranslateLabel.textContent = state.subtitleTranslateLabel || "Translate to Turkish";
+  const enabled = state.autoTranslateSubtitlesEnabled === true;
+  subtitleTranslateToggle.textContent = enabled
+    ? (state.onLabel || "On")
+    : (state.offLabel || "Off");
+  subtitleTranslateToggle.classList.toggle("primary", enabled);
+  subtitleTranslateToggle.setAttribute("aria-pressed", enabled ? "true" : "false");
+  subtitleTranslateToggle.disabled = !state.hasSelectedAddonSubtitle;
 };
 
 const renderSubtitleModal = () => {
@@ -3523,6 +3537,10 @@ subtitleStyleReset.addEventListener("click", event => {
   event.stopPropagation();
   clearPendingCustomSubtitleStyling();
   send("subtitleStyleReset", 0);
+});
+subtitleTranslateToggle.addEventListener("click", event => {
+  event.stopPropagation();
+  send("subtitleTranslateToggle", 0);
 });
 
 sourceReloadButton.addEventListener("click", event => {

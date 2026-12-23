@@ -532,6 +532,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         subtitleAutoSyncCues = playerControlAutoSyncCues,
         subtitleAutoSyncIsLoading = subtitleAutoSyncState.isLoading,
         subtitleAutoSyncErrorMessage = subtitleAutoSyncState.errorMessage.orEmpty(),
+        subtitleTranslateLabel = stringResource(Res.string.settings_playback_subtitle_auto_translate),
+        autoTranslateSubtitlesEnabled = playerSettingsUiState.autoTranslateSubtitlesEnabled,
         closeModalsToken = playerControlsCloseModalsToken,
         submitIntroSuccessToken = playerControlsSubmitIntroSuccessToken,
         notificationMessage = playerNotificationMessage,
@@ -1297,6 +1299,11 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
                 "selectAddonSubtitle index=${value.toInt()} addonId=${addon.id} language=${addon.language} ${playerControlLogContext()}"
             }
             selectAddonSubtitleByUser(addon)
+        }
+        "subtitleTranslateToggle" -> {
+            val enabled = !playerSettingsUiState.autoTranslateSubtitlesEnabled
+            PlayerSettingsRepository.setAutoTranslateSubtitlesEnabled(enabled)
+            reloadSelectedAddonSubtitleForTranslation()
         }
         "subtitleVisibility" -> playerController?.setSubtitleVisible(value != 0.0)
         "subtitleDelayDelta" -> setSubtitleDelay((subtitleDelayMs + value.toInt()).coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS))

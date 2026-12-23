@@ -2046,6 +2046,10 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         append(',')
         appendJsonField("subtitleSyncStatusTitle", subtitleSyncStatusTitle)
         append(',')
+        appendJsonField("subtitleTranslateLabel", subtitleTranslateLabel)
+        append(',')
+        appendJsonField("autoTranslateSubtitlesEnabled", autoTranslateSubtitlesEnabled)
+        append(',')
         appendJsonField("streamInfoLabel", streamInfoLabel)
         append(',')
         appendJsonArrayField("streamInfoSections", streamInfoSections) { section ->
