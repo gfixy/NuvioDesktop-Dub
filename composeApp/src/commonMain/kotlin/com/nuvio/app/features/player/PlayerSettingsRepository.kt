@@ -69,6 +69,7 @@ data class PlayerSettingsUiState(
     val chapterTitleEnabled: Boolean = true,
     val rememberAudioDelayPerDevice: Boolean = true,
     val audioSourceAutoSyncEnabled: Boolean = true,
+    val autoTranslateSubtitlesEnabled: Boolean = true,
     val persistAudioAmplification: Boolean = false,
     val audioAmplificationDb: Int = 0,
     val downmixEnabled: Boolean = false,
@@ -196,6 +197,7 @@ object PlayerSettingsRepository {
     private var chapterTitleEnabled = true
     private var rememberAudioDelayPerDevice = true
     private var audioSourceAutoSyncEnabled = true
+    private var autoTranslateSubtitlesEnabled = true
     private var persistAudioAmplification = false
     private var audioAmplificationDb = 0
     private var downmixEnabled = false
@@ -307,6 +309,7 @@ object PlayerSettingsRepository {
         chapterTitleEnabled = true
         rememberAudioDelayPerDevice = true
         audioSourceAutoSyncEnabled = true
+        autoTranslateSubtitlesEnabled = true
         persistAudioAmplification = false
         audioAmplificationDb = 0
         downmixEnabled = false
@@ -471,6 +474,7 @@ object PlayerSettingsRepository {
         chapterTitleEnabled = PlayerSettingsStorage.loadChapterTitleEnabled() ?: true
         rememberAudioDelayPerDevice = PlayerSettingsStorage.loadRememberAudioDelayPerDevice() ?: true
         audioSourceAutoSyncEnabled = PlayerSettingsStorage.loadAudioSourceAutoSyncEnabled() ?: true
+        autoTranslateSubtitlesEnabled = PlayerSettingsStorage.loadAutoTranslateSubtitlesEnabled() ?: true
         persistAudioAmplification = PlayerSettingsStorage.loadPersistAudioAmplification() ?: false
         audioAmplificationDb = (PlayerSettingsStorage.loadAudioAmplificationDb() ?: 0)
             .coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
@@ -930,6 +934,14 @@ object PlayerSettingsRepository {
         audioSourceAutoSyncEnabled = enabled
         publish()
         PlayerSettingsStorage.saveAudioSourceAutoSyncEnabled(enabled)
+    }
+
+    fun setAutoTranslateSubtitlesEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (autoTranslateSubtitlesEnabled == enabled) return
+        autoTranslateSubtitlesEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveAutoTranslateSubtitlesEnabled(enabled)
     }
 
     fun setPersistAudioAmplification(enabled: Boolean) {
@@ -1572,6 +1584,7 @@ object PlayerSettingsRepository {
             chapterTitleEnabled = chapterTitleEnabled,
             rememberAudioDelayPerDevice = rememberAudioDelayPerDevice,
             audioSourceAutoSyncEnabled = audioSourceAutoSyncEnabled,
+            autoTranslateSubtitlesEnabled = autoTranslateSubtitlesEnabled,
             persistAudioAmplification = persistAudioAmplification,
             audioAmplificationDb = audioAmplificationDb,
             downmixEnabled = downmixEnabled,

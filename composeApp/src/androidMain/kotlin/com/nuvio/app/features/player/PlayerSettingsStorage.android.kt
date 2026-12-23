@@ -66,6 +66,7 @@ actual object PlayerSettingsStorage {
     private const val chapterTitleEnabledKey = "chapter_title_enabled"
     private const val rememberAudioDelayPerDeviceKey = "remember_audio_delay_per_device"
     private const val audioSourceAutoSyncEnabledKey = "audio_source_auto_sync_enabled"
+    private const val autoTranslateSubtitlesEnabledKey = "auto_translate_subtitles_enabled"
     private const val persistAudioAmplificationKey = "persist_audio_amplification"
     private const val audioAmplificationDbKey = "audio_amplification_db"
     private const val downmixEnabledKey = "downmix_enabled"
@@ -180,6 +181,7 @@ actual object PlayerSettingsStorage {
         chapterTitleEnabledKey,
         rememberAudioDelayPerDeviceKey,
         audioSourceAutoSyncEnabledKey,
+        autoTranslateSubtitlesEnabledKey,
         persistAudioAmplificationKey,
         audioAmplificationDbKey,
         downmixEnabledKey,
@@ -929,6 +931,23 @@ actual object PlayerSettingsStorage {
         preferences
             ?.edit()
             ?.putBoolean(ProfileScopedKey.of(audioSourceAutoSyncEnabledKey), enabled)
+            ?.apply()
+    }
+
+    actual fun loadAutoTranslateSubtitlesEnabled(): Boolean? =
+        preferences?.let { sharedPreferences ->
+            val key = ProfileScopedKey.of(autoTranslateSubtitlesEnabledKey)
+            if (sharedPreferences.contains(key)) {
+                sharedPreferences.getBoolean(key, true)
+            } else {
+                null
+            }
+        }
+
+    actual fun saveAutoTranslateSubtitlesEnabled(enabled: Boolean) {
+        preferences
+            ?.edit()
+            ?.putBoolean(ProfileScopedKey.of(autoTranslateSubtitlesEnabledKey), enabled)
             ?.apply()
     }
 
@@ -1779,6 +1798,7 @@ actual object PlayerSettingsStorage {
         loadChapterTitleEnabled()?.let { put(chapterTitleEnabledKey, encodeSyncBoolean(it)) }
         loadRememberAudioDelayPerDevice()?.let { put(rememberAudioDelayPerDeviceKey, encodeSyncBoolean(it)) }
         loadAudioSourceAutoSyncEnabled()?.let { put(audioSourceAutoSyncEnabledKey, encodeSyncBoolean(it)) }
+        loadAutoTranslateSubtitlesEnabled()?.let { put(autoTranslateSubtitlesEnabledKey, encodeSyncBoolean(it)) }
         loadPersistAudioAmplification()?.let { put(persistAudioAmplificationKey, encodeSyncBoolean(it)) }
         loadAudioAmplificationDb()?.let { put(audioAmplificationDbKey, encodeSyncInt(it)) }
         loadDownmixEnabled()?.let { put(downmixEnabledKey, encodeSyncBoolean(it)) }
@@ -1883,6 +1903,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(chapterTitleEnabledKey)?.let(::saveChapterTitleEnabled)
         payload.decodeSyncBoolean(rememberAudioDelayPerDeviceKey)?.let(::saveRememberAudioDelayPerDevice)
         payload.decodeSyncBoolean(audioSourceAutoSyncEnabledKey)?.let(::saveAudioSourceAutoSyncEnabled)
+        payload.decodeSyncBoolean(autoTranslateSubtitlesEnabledKey)?.let(::saveAutoTranslateSubtitlesEnabled)
         payload.decodeSyncBoolean(persistAudioAmplificationKey)?.let(::savePersistAudioAmplification)
         payload.decodeSyncInt(audioAmplificationDbKey)?.let(::saveAudioAmplificationDb)
         payload.decodeSyncBoolean(downmixEnabledKey)?.let(::saveDownmixEnabled)

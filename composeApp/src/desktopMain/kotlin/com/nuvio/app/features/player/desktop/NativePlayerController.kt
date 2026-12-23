@@ -131,6 +131,9 @@ internal class NativePlayerController(
     private var currentVolumeLevel = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
     private var pendingSubtitleDelayMs: Int? = null
     private var pendingAudioDelayMs: Int? = null
+    private var activeExternalSubtitleUrl: String? = null
+    @Volatile
+    private var subtitleTranslationToken: Long = 0L
     private var pendingSubtitleStyle: SubtitleStyleState? = null
     private var pendingUseLibass: Boolean = false
     private var lastSentControlsStructureKey: NativeControlsStructureKey? = null
@@ -1259,6 +1262,8 @@ internal class NativePlayerController(
     }
 
     override fun selectSubtitleTrack(index: Int) {
+        activeExternalSubtitleUrl = null
+        cancelSubtitleTranslation()
         val current = handle.takeIf { it != 0L } ?: return
         if (index < 0) {
             log.d { "selectSubtitleTrack off handle=$current" }
@@ -1277,18 +1282,49 @@ internal class NativePlayerController(
 
     override fun setSubtitleUri(url: String) {
         log.d { "setSubtitleUri ${url.toPlaybackLogKey()} handle=$handle" }
-        handle.takeIf { it != 0L }?.let { current ->
-            NativePlayerBridge.clearExternalSubtitles(current)
-            NativePlayerBridge.addSubtitleUrl(current, url)
+        activeExternalSubtitleUrl = url
+        cancelSubtitleTranslation()
+        val current = handle.takeIf { it != 0L } ?: return
+        NativePlayerBridge.clearExternalSubtitles(current)
+        NativePlayerBridge.addSubtitleUrl(current, url)
+        scheduleTranslatedSubtitle(current, url)
+    }
+
+    private fun cancelSubtitleTranslation() {
+        subtitleTranslationToken++
+        DesktopSubtitleTranslator.cancel()
+    }
+
+    private fun scheduleTranslatedSubtitle(playerHandle: Long, url: String) {
+        if (!PlayerSettingsRepository.uiState.value.autoTranslateSubtitlesEnabled) return
+        val token = subtitleTranslationToken
+        val headers = pendingSource?.requestedHeaders.orEmpty()
+        DesktopSubtitleTranslator.translateAsync(url, headers) { translatedPath ->
+            SwingUtilities.invokeLater {
+                val activeHandle = handle
+                if (activeHandle == 0L || activeHandle != playerHandle) return@invokeLater
+                if (releaseRequested || token != subtitleTranslationToken) return@invokeLater
+                if (activeExternalSubtitleUrl != url) return@invokeLater
+                runCatching {
+                    NativePlayerBridge.clearExternalSubtitles(activeHandle)
+                    NativePlayerBridge.addSubtitleUrl(activeHandle, translatedPath)
+                }.onFailure { error ->
+                    log.w(error) { "failed to show translated subtitle" }
+                }
+            }
         }
     }
 
     override fun clearExternalSubtitle() {
         log.d { "clearExternalSubtitle handle=$handle" }
+        activeExternalSubtitleUrl = null
+        cancelSubtitleTranslation()
         handle.takeIf { it != 0L }?.let(NativePlayerBridge::clearExternalSubtitles)
     }
 
     override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
+        activeExternalSubtitleUrl = null
+        cancelSubtitleTranslation()
         val current = handle.takeIf { it != 0L } ?: return
         val trackId = if (trackIndex < 0) {
             -1

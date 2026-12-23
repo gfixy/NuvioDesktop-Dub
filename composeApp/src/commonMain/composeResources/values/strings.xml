@@ -1342,6 +1342,8 @@
     <string name="settings_playback_subtitle_text_color">Text Color</string>
     <string name="settings_playback_subtitle_use_forced">Use Forced Subtitles</string>
     <string name="settings_playback_subtitle_use_forced_description">Prefer forced subtitles when audio matches the subtitle language; if unavailable, select nothing.</string>
+    <string name="settings_playback_subtitle_auto_translate">Translate Subtitles to Turkish</string>
+    <string name="settings_playback_subtitle_auto_translate_description">Automatically translate addon subtitles to Turkish and show them in Turkish in the player.</string>
     <string name="settings_playback_subtitle_vertical_offset">Vertical Offset</string>
     <string name="settings_playback_skip_intro_outro_recap">Skip Intro</string>
     <string name="settings_playback_skip_intro_outro_recap_description">Use introdb.app to detect intros and recaps.</string>

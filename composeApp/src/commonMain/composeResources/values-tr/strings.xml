@@ -1172,6 +1172,8 @@
     <string name="settings_playback_subtitle_text_color">Metin Rengi</string>
     <string name="settings_playback_subtitle_use_forced">Zorunlu Altyazıları Kullan</string>
     <string name="settings_playback_subtitle_use_forced_description">Ses altyazı diliyle eşleştiğinde zorunlu altyazıları tercih eder; mevcut değilse hiçbir şey seçmez.</string>
+    <string name="settings_playback_subtitle_auto_translate">Alt yazıları Türkçeye çevir</string>
+    <string name="settings_playback_subtitle_auto_translate_description">Eklenen alt yazıları otomatik olarak Türkçeye çevirir ve oynatıcıda Türkçe gösterir.</string>
     <string name="settings_playback_subtitle_vertical_offset">Dikey Kaydırma</string>
     <string name="settings_playback_skip_intro_outro_recap">Intro/Outro/Özeti geç</string>
     <string name="settings_playback_skip_intro_outro_recap_description">Algılanan intro, outro ve özet kısımlarında geç butonunu göster.</string>

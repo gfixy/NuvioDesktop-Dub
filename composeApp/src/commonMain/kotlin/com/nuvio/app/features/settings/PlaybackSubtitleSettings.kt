@@ -106,6 +106,15 @@ internal fun PlaybackSubtitleSettings(
                     },
                 )
                 SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = stringResource(Res.string.settings_playback_subtitle_auto_translate),
+                    description = stringResource(Res.string.settings_playback_subtitle_auto_translate_description),
+                    checked = settings.autoTranslateSubtitlesEnabled,
+                    enabled = !settings.externalPlayerEnabled,
+                    isTablet = isTablet,
+                    onCheckedChange = PlayerSettingsRepository::setAutoTranslateSubtitlesEnabled,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
                 val hasPreferredSubtitleLanguage = hasPreferredSubtitleLanguage(
                     settings.preferredSubtitleLanguage,
                     settings.secondaryPreferredSubtitleLanguage,
