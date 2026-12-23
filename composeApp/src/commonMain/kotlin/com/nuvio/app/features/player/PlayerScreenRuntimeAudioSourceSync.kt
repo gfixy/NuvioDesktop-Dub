@@ -1,0 +1,57 @@
+package com.nuvio.app.features.player
+
+import com.nuvio.app.core.ui.NuvioToastController
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.player_audio_source_auto_synced
+import org.jetbrains.compose.resources.getString
+
+/**
+ * After a picked audio source is playing, compares it with the video's own audio and applies the
+ * delay that lines them up. Runs in the background; does nothing when the setting is off or when
+ * the platform cannot decode the audio for analysis.
+ */
+internal fun PlayerScreenRuntime.startAudioSourceAutoSyncIfNeeded() {
+    val audioUrl = activeSourceAudioUrl?.takeIf { it.isNotBlank() && it != activeSourceUrl } ?: return
+    if (!playerSettingsUiState.audioSourceAutoSyncEnabled) return
+    val analyzer = createAudioSourceSyncAnalyzer() ?: return
+    val isP2p = activeTorrentInfoHash != null
+    val referenceUrl = if (isP2p) p2pResolvedSourceUrl ?: return else activeSourceUrl
+    val referenceHeaders = if (isP2p) emptyMap() else activeSourceHeaders
+    val targetHeaders = activeAudioSourceHeaders
+
+    audioAutoSyncJob?.cancel()
+    audioAutoSyncJob = scope.launch {
+        var durationMs = playbackSnapshot.durationMs
+        var waitedMs = 0L
+        while (durationMs <= 0L && waitedMs < 20_000L) {
+            if (activeSourceAudioUrl != audioUrl) return@launch
+            delay(500L)
+            waitedMs += 500L
+            durationMs = playbackSnapshot.durationMs
+        }
+        if (activeSourceAudioUrl != audioUrl || !playerSettingsUiState.audioSourceAutoSyncEnabled) {
+            return@launch
+        }
+        val delayMs = try {
+            analyzer.analyzeDelayMs(
+                referenceUrl = referenceUrl,
+                referenceHeaders = referenceHeaders,
+                targetUrl = audioUrl,
+                targetHeaders = targetHeaders,
+                durationMs = durationMs,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return@launch
+        if (activeSourceAudioUrl != audioUrl || !playerSettingsUiState.audioSourceAutoSyncEnabled) {
+            return@launch
+        }
+        applyAutoSyncedAudioDelay(delayMs)
+        NuvioToastController.show(getString(Res.string.player_audio_source_auto_synced, delayMs))
+    }
+}

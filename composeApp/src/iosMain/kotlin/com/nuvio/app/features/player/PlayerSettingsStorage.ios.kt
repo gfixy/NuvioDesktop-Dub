@@ -63,6 +63,7 @@ actual object PlayerSettingsStorage {
     private const val androidExoChaptersEnabledKey = "android_exo_chapters_enabled"
     private const val chapterTitleEnabledKey = "chapter_title_enabled"
     private const val rememberAudioDelayPerDeviceKey = "remember_audio_delay_per_device"
+    private const val audioSourceAutoSyncEnabledKey = "audio_source_auto_sync_enabled"
     private const val persistAudioAmplificationKey = "persist_audio_amplification"
     private const val audioAmplificationDbKey = "audio_amplification_db"
     private const val downmixEnabledKey = "downmix_enabled"
@@ -173,6 +174,7 @@ actual object PlayerSettingsStorage {
         androidExoChaptersEnabledKey,
         chapterTitleEnabledKey,
         rememberAudioDelayPerDeviceKey,
+        audioSourceAutoSyncEnabledKey,
         persistAudioAmplificationKey,
         audioAmplificationDbKey,
         downmixEnabledKey,
@@ -755,6 +757,20 @@ actual object PlayerSettingsStorage {
 
     actual fun saveRememberAudioDelayPerDevice(enabled: Boolean) {
         NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(rememberAudioDelayPerDeviceKey))
+    }
+
+    actual fun loadAudioSourceAutoSyncEnabled(): Boolean? {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of(audioSourceAutoSyncEnabledKey)
+        return if (defaults.objectForKey(key) != null) {
+            defaults.boolForKey(key)
+        } else {
+            null
+        }
+    }
+
+    actual fun saveAudioSourceAutoSyncEnabled(enabled: Boolean) {
+        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(audioSourceAutoSyncEnabledKey))
     }
 
     actual fun loadPersistAudioAmplification(): Boolean? {
@@ -1419,6 +1435,7 @@ actual object PlayerSettingsStorage {
         loadAndroidExoChaptersEnabled()?.let { put(androidExoChaptersEnabledKey, encodeSyncBoolean(it)) }
         loadChapterTitleEnabled()?.let { put(chapterTitleEnabledKey, encodeSyncBoolean(it)) }
         loadRememberAudioDelayPerDevice()?.let { put(rememberAudioDelayPerDeviceKey, encodeSyncBoolean(it)) }
+        loadAudioSourceAutoSyncEnabled()?.let { put(audioSourceAutoSyncEnabledKey, encodeSyncBoolean(it)) }
         loadPersistAudioAmplification()?.let { put(persistAudioAmplificationKey, encodeSyncBoolean(it)) }
         loadAudioAmplificationDb()?.let { put(audioAmplificationDbKey, encodeSyncInt(it)) }
         loadDownmixEnabled()?.let { put(downmixEnabledKey, encodeSyncBoolean(it)) }
@@ -1521,6 +1538,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(androidExoChaptersEnabledKey)?.let(::saveAndroidExoChaptersEnabled)
         payload.decodeSyncBoolean(chapterTitleEnabledKey)?.let(::saveChapterTitleEnabled)
         payload.decodeSyncBoolean(rememberAudioDelayPerDeviceKey)?.let(::saveRememberAudioDelayPerDevice)
+        payload.decodeSyncBoolean(audioSourceAutoSyncEnabledKey)?.let(::saveAudioSourceAutoSyncEnabled)
         payload.decodeSyncBoolean(persistAudioAmplificationKey)?.let(::savePersistAudioAmplification)
         payload.decodeSyncInt(audioAmplificationDbKey)?.let(::saveAudioAmplificationDb)
         payload.decodeSyncBoolean(downmixEnabledKey)?.let(::saveDownmixEnabled)

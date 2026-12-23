@@ -368,6 +368,7 @@
     <string name="player_audio_source_title">Ses kaynağı</string>
     <string name="player_video_source_title">Görüntü kaynağı</string>
     <string name="player_audio_source_default">Videonun kendi sesi</string>
+    <string name="player_audio_source_auto_synced">Ses kaynağı otomatik senkronlandı (%1$d ms)</string>
     <string name="player_audio_source_unavailable">Bu kaynak ses kaynağı olarak kullanılamaz.</string>
     <string name="compose_player_night_mode">Gece modu</string>
     <string name="compose_player_audio">Ses</string>
@@ -2763,6 +2764,8 @@ Bu özelliği tamamen kendi sorumluluğunuzda kullanırsınız. P2P istediğiniz
     <string name="settings_playback_chapter_title_description">İlerleme çubuğunun üzerinde geçerli sahnenin adını gösterin.</string>
     <string name="settings_playback_remember_audio_delay">Cihaz Başına Ses Gecikmesini Hatırla</string>
     <string name="settings_playback_remember_audio_delay_description">Telefon hoparlörü, kablolu kulaklık veya her Bluetooth cihazı gibi aynı çıkış tekrar oynatıldığında oynatıcıda ayarlanan ses gecikmesini geri yükleyin</string>
+    <string name="settings_playback_audio_source_auto_sync">Seçilen Ses Kaynağını Otomatik Senkronla</string>
+    <string name="settings_playback_audio_source_auto_sync_description">Oynatıcıda başka bir ses veya dublaj kaynağı seçilince videoyla karşılaştırır ve ses gecikmesini otomatik ayarlar</string>
     <string name="settings_playback_downmix_section">Aşağı Miks</string>
     <string name="settings_playback_downmix">Aşağı Miksi Etkinleştir</string>
     <string name="settings_playback_downmix_description">Çevresel sesi uygulamanın FFmpeg kod çözücüsüyle aşağıdaki kanal sayısına indirir. "Uygulama kod çözücülerini tercih et (FFmpeg)" video kod çözücü önceliği gerektirir. Bluetooth çıkışı her zaman 2.0 miksi alır.</string>

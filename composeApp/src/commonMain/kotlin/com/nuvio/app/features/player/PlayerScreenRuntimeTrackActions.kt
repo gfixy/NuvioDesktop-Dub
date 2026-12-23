@@ -245,6 +245,7 @@ private fun PlayerScreenRuntime.applyPendingAudioSourceTrack() {
     preferredAudioSelectionApplied = true
     selectedAudioIndex = track.index
     controller.selectAudioTrack(track.index)
+    startAudioSourceAutoSyncIfNeeded()
 }
 
 private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTracks(

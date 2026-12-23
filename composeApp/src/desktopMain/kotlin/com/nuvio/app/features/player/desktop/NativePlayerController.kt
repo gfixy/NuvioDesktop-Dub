@@ -27,6 +27,8 @@ import com.nuvio.app.features.player.PlayerResizeMode
 import com.nuvio.app.features.player.SUBTITLE_DELAY_MAX_MS
 import com.nuvio.app.features.player.findPreferredAudioTrackIndex
 import com.nuvio.app.features.player.SUBTITLE_DELAY_MIN_MS
+import com.nuvio.app.features.player.AUDIO_DELAY_MAX_MS
+import com.nuvio.app.features.player.AUDIO_DELAY_MIN_MS
 import com.nuvio.app.features.player.SubtitleColorSwatches
 import com.nuvio.app.features.player.SubtitleFontResolver
 import com.nuvio.app.features.player.SubtitleOutlineColorSwatches
@@ -127,6 +129,7 @@ internal class NativePlayerController(
     @Volatile
     private var currentVolumeLevel = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
     private var pendingSubtitleDelayMs: Int? = null
+    private var pendingAudioDelayMs: Int? = null
     private var pendingSubtitleStyle: SubtitleStyleState? = null
     private var pendingUseLibass: Boolean = false
     private var lastSentControlsStructureKey: NativeControlsStructureKey? = null
@@ -1294,6 +1297,16 @@ internal class NativePlayerController(
         }
     }
 
+    override val supportsAudioDelay = true
+
+    override fun setAudioDelayMs(delayMs: Int) {
+        val clamped = delayMs.coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS)
+        pendingAudioDelayMs = clamped
+        handle.takeIf { it != 0L }?.let { current ->
+            NativePlayerBridge.setAudioDelayMs(current, clamped)
+        }
+    }
+
     override val supportsAssStyleCustomization = true
 
     override val rendersAssNatively = true
@@ -1310,6 +1323,9 @@ internal class NativePlayerController(
         val current = handle.takeIf { it != 0L } ?: return
         pendingSubtitleDelayMs?.let { delayMs ->
             NativePlayerBridge.setSubtitleDelayMs(current, delayMs)
+        }
+        pendingAudioDelayMs?.let { delayMs ->
+            NativePlayerBridge.setAudioDelayMs(current, delayMs)
         }
         pendingSubtitleStyle?.let { style ->
             applySubtitleStyle(current, style, pendingUseLibass)

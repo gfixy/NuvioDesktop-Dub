@@ -385,6 +385,10 @@ internal class PlayerScreenRuntime(
     var subtitleFontsRevision by mutableStateOf(0)
     var subtitleFontImportFailed by mutableStateOf(false)
     var audioDelayMs by mutableStateOf(0)
+    var activeAudioSourceHeaders by mutableStateOf<Map<String, String>>(emptyMap())
+    var audioAutoSyncJob: Job? = null
+    var audioAutoSyncAppliedDelayMs: Int? = null
+    var audioAutoSyncPreviousDelayMs: Int? = null
     var audioOutputKey: String? = null
     var audioAmplificationDb by mutableStateOf(0)
     var centerMixLevelDb by mutableStateOf(0)

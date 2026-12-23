@@ -91,6 +91,15 @@ internal fun PlaybackAudioSettings(
                         isTablet = isTablet,
                         onCheckedChange = PlayerSettingsRepository::setRememberAudioDelayPerDevice,
                     )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsSwitchRow(
+                        title = stringResource(Res.string.settings_playback_audio_source_auto_sync),
+                        description = stringResource(Res.string.settings_playback_audio_source_auto_sync_description),
+                        checked = settings.audioSourceAutoSyncEnabled,
+                        enabled = !settings.externalPlayerEnabled,
+                        isTablet = isTablet,
+                        onCheckedChange = PlayerSettingsRepository::setAudioSourceAutoSyncEnabled,
+                    )
                 }
             }
         }

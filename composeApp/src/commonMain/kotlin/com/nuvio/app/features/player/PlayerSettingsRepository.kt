@@ -68,6 +68,7 @@ data class PlayerSettingsUiState(
     val androidExoChaptersEnabled: Boolean = isDesktop,
     val chapterTitleEnabled: Boolean = true,
     val rememberAudioDelayPerDevice: Boolean = true,
+    val audioSourceAutoSyncEnabled: Boolean = true,
     val persistAudioAmplification: Boolean = false,
     val audioAmplificationDb: Int = 0,
     val downmixEnabled: Boolean = false,
@@ -194,6 +195,7 @@ object PlayerSettingsRepository {
     private var androidExoChaptersEnabled = isDesktop
     private var chapterTitleEnabled = true
     private var rememberAudioDelayPerDevice = true
+    private var audioSourceAutoSyncEnabled = true
     private var persistAudioAmplification = false
     private var audioAmplificationDb = 0
     private var downmixEnabled = false
@@ -304,6 +306,7 @@ object PlayerSettingsRepository {
         androidExoChaptersEnabled = isDesktop
         chapterTitleEnabled = true
         rememberAudioDelayPerDevice = true
+        audioSourceAutoSyncEnabled = true
         persistAudioAmplification = false
         audioAmplificationDb = 0
         downmixEnabled = false
@@ -467,6 +470,7 @@ object PlayerSettingsRepository {
         androidExoChaptersEnabled = PlayerSettingsStorage.loadAndroidExoChaptersEnabled() ?: isDesktop
         chapterTitleEnabled = PlayerSettingsStorage.loadChapterTitleEnabled() ?: true
         rememberAudioDelayPerDevice = PlayerSettingsStorage.loadRememberAudioDelayPerDevice() ?: true
+        audioSourceAutoSyncEnabled = PlayerSettingsStorage.loadAudioSourceAutoSyncEnabled() ?: true
         persistAudioAmplification = PlayerSettingsStorage.loadPersistAudioAmplification() ?: false
         audioAmplificationDb = (PlayerSettingsStorage.loadAudioAmplificationDb() ?: 0)
             .coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
@@ -918,6 +922,14 @@ object PlayerSettingsRepository {
         rememberAudioDelayPerDevice = enabled
         publish()
         PlayerSettingsStorage.saveRememberAudioDelayPerDevice(enabled)
+    }
+
+    fun setAudioSourceAutoSyncEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (audioSourceAutoSyncEnabled == enabled) return
+        audioSourceAutoSyncEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveAudioSourceAutoSyncEnabled(enabled)
     }
 
     fun setPersistAudioAmplification(enabled: Boolean) {
@@ -1559,6 +1571,7 @@ object PlayerSettingsRepository {
             androidExoChaptersEnabled = androidExoChaptersEnabled,
             chapterTitleEnabled = chapterTitleEnabled,
             rememberAudioDelayPerDevice = rememberAudioDelayPerDevice,
+            audioSourceAutoSyncEnabled = audioSourceAutoSyncEnabled,
             persistAudioAmplification = persistAudioAmplification,
             audioAmplificationDb = audioAmplificationDb,
             downmixEnabled = downmixEnabled,

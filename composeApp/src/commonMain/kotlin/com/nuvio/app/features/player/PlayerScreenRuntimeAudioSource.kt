@@ -71,8 +71,10 @@ internal fun PlayerScreenRuntime.selectPlayerAudioSource(stream: StreamItem?) {
 }
 
 internal fun PlayerScreenRuntime.clearPlayerAudioSource() {
+    resetAutoSyncedAudioDelay()
     activeSourceAudioUrl = null
     activeAudioSourceStream = null
+    activeAudioSourceHeaders = emptyMap()
     audioSourceAutoSelectPending = false
 }
 
@@ -81,7 +83,13 @@ private fun PlayerScreenRuntime.applyPlayerAudioSource(stream: StreamItem?, url:
     if (stream != null && normalizedUrl == activeSourceAudioUrl) return
     if (normalizedUrl == null && activeSourceAudioUrl == null && activeAudioSourceStream == null) return
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
+    resetAutoSyncedAudioDelay()
     activeAudioSourceStream = if (normalizedUrl != null) stream else null
+    activeAudioSourceHeaders = if (normalizedUrl != null) {
+        sanitizePlaybackHeaders(stream?.behaviorHints?.proxyHeaders?.request)
+    } else {
+        emptyMap()
+    }
     audioSourceAutoSelectPending = normalizedUrl != null
     activeSourceAudioUrl = normalizedUrl
     // The player restarts to join the video and the audio source; keep the current position.
