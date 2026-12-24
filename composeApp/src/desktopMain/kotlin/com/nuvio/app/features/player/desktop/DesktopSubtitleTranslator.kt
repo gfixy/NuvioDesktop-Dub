@@ -15,6 +15,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -124,13 +128,19 @@ internal object DesktopSubtitleTranslator {
         onProgress: (Int) -> Unit,
         onPartial: (String) -> Unit = {},
         onTranslated: (String?) -> Unit,
+        mediaIdentity: String? = null,
     ) {
         ensureLoaded()
         val id = requestId.incrementAndGet()
         job?.cancel()
         val target = normalizeSubtitleTranslationLanguage(targetLanguage)
             ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
-        val sourceKey = builtinSubtitleTranslationSourceKey(mediaUrl, trackId)
+        val sourceKey = builtinSubtitleTranslationSourceKey(
+            mediaIdentity?.takeIf { it.isNotBlank() } ?: mediaUrl,
+            trackId,
+        )
+        val legacySourceKey = builtinSubtitleTranslationSourceKey(mediaUrl, trackId)
+            .takeIf { it != sourceKey }
         job = scope.launch {
             val savedPath = store.findPath(sourceKey, target)?.takeIf { File(it).isFile }
             if (savedPath != null) {
@@ -145,6 +155,7 @@ internal object DesktopSubtitleTranslator {
                     label = label,
                     language = language,
                     sourceKey = sourceKey,
+                    legacySourceKey = legacySourceKey,
                     onProgress = { progress ->
                         if (requestId.get() == id) {
                             onProgress((progress * EXTRACT_PROGRESS_PERCENT) / 100)
@@ -198,16 +209,23 @@ internal object DesktopSubtitleTranslator {
         label: String,
         language: String,
         sourceKey: String,
+        legacySourceKey: String? = null,
         onProgress: (Int) -> Unit,
     ): Pair<String, String>? {
-        val sourceCache = store.sourceCacheFile(sourceKey, "srt")
-        if (sourceCache.isFile && sourceCache.length() > 0L) {
-            val cached = runCatching { sourceCache.readText(Charsets.UTF_8) }.getOrNull()
-            if (!cached.isNullOrBlank()) {
-                onProgress(100)
-                return cached to "srt"
+        val sourceCacheFiles = listOfNotNull(
+            store.sourceCacheFile(sourceKey, "srt"),
+            legacySourceKey?.let { store.sourceCacheFile(it, "srt") },
+        )
+        for (sourceCacheFile in sourceCacheFiles) {
+            if (sourceCacheFile.isFile && sourceCacheFile.length() > 0L) {
+                val cached = runCatching { sourceCacheFile.readText(Charsets.UTF_8) }.getOrNull()
+                if (!cached.isNullOrBlank()) {
+                    onProgress(100)
+                    return cached to "srt"
+                }
             }
         }
+        val sourceCache = sourceCacheFiles.first()
         val extracted = DesktopEmbeddedSubtitleExtractor.extract(
             mediaUrl = mediaUrl,
             headers = headers,
@@ -323,6 +341,10 @@ internal class DesktopSubtitleTranslationEngine(
         val cacheKey = subtitleTranslationSha1Hex("$language\n$normalizedFormat\n$original")
         val target = File(cacheDir, "translated_${cacheKey}_$language.$normalizedFormat")
         if (target.isFile && target.length() > 0L) {
+            checkpointFile(cacheDir, cacheKey, language).delete()
+            cacheDir.listFiles()
+                ?.filter { it.name.startsWith("partial_${cacheKey}_") }
+                ?.forEach { it.delete() }
             onProgress(100)
             return target.absolutePath
         }
@@ -330,6 +352,7 @@ internal class DesktopSubtitleTranslationEngine(
         cacheDir.listFiles()
             ?.filter { it.name.startsWith("partial_${cacheKey}_") }
             ?.forEach { it.delete() }
+        val checkpoint = checkpointFile(cacheDir, cacheKey, language)
         val partialFiles = mutableListOf<File>()
         var partialIndex = 0
         val onPartialContent: ((String) -> Unit)? = onPartialPath?.let { callback ->
@@ -355,13 +378,11 @@ internal class DesktopSubtitleTranslationEngine(
                 }
             }
         }
-        val translated = try {
-            when (normalizedFormat) {
-                "ass" -> translateAss(original, language, onProgress, onPartialContent)
-                else -> translateTimedText(original, language, onProgress, onPartialContent)
-            }
-        } finally {
-            partialFiles.forEach { it.delete() }
+        // On cancellation or failure the latest checkpoint and partial file stay on disk,
+        // so the next session resumes from the translated lines instead of starting over.
+        val translated = when (normalizedFormat) {
+            "ass" -> translateAss(original, language, onProgress, onPartialContent, checkpoint)
+            else -> translateTimedText(original, language, onProgress, onPartialContent, checkpoint)
         } ?: return null
         if (translated == original) return null
 
@@ -371,8 +392,29 @@ internal class DesktopSubtitleTranslationEngine(
             temp.delete()
             return null
         }
+        checkpoint.delete()
+        partialFiles.forEach { it.delete() }
         onProgress(100)
         return target.absolutePath
+    }
+
+    private fun checkpointFile(cacheDir: File, cacheKey: String, language: String): File =
+        File(cacheDir, "checkpoint_${cacheKey}_$language.json")
+
+    private fun readCheckpoint(file: File, expectedSize: Int): List<String?>? {
+        if (!file.isFile) return null
+        val parsed = runCatching {
+            json.decodeFromString<List<String?>>(file.readText(Charsets.UTF_8))
+        }.getOrNull() ?: return null
+        return parsed.takeIf { it.size == expectedSize }
+    }
+
+    private fun writeCheckpoint(file: File, values: List<String?>) {
+        runCatching {
+            val temp = File(file.parentFile, "${file.name}.tmp")
+            temp.writeText(json.encodeToString(values), Charsets.UTF_8)
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     private fun decodeSubtitleBytes(bytes: ByteArray, languageHint: String?): String? {
@@ -392,6 +434,7 @@ internal class DesktopSubtitleTranslationEngine(
         targetLanguage: String,
         onProgress: (Int) -> Unit,
         onPartial: ((String) -> Unit)? = null,
+        checkpointFile: File? = null,
     ): String? {
         val normalized = content.replace("\r\n", "\n").replace('\r', '\n')
         val lines = normalized.split('\n')
@@ -427,6 +470,8 @@ internal class DesktopSubtitleTranslationEngine(
             onPartial = { partial ->
                 onPartial?.invoke(buildTimedText(lines, edits, partial))
             },
+            initialTranslations = checkpointFile?.let { readCheckpoint(it, edits.size) },
+            checkpointFile = checkpointFile,
         ) ?: return null
         return buildTimedText(lines, edits, translations)
     }
@@ -458,6 +503,7 @@ internal class DesktopSubtitleTranslationEngine(
         targetLanguage: String,
         onProgress: (Int) -> Unit,
         onPartial: ((String) -> Unit)? = null,
+        checkpointFile: File? = null,
     ): String? {
         val normalized = content.replace("\r\n", "\n").replace('\r', '\n')
         val lines = normalized.split('\n')
@@ -511,6 +557,8 @@ internal class DesktopSubtitleTranslationEngine(
             onPartial = { partial ->
                 onPartial?.invoke(buildAss(lines, edits, partial))
             },
+            initialTranslations = checkpointFile?.let { readCheckpoint(it, edits.size) },
+            checkpointFile = checkpointFile,
         ) ?: return null
         return buildAss(lines, edits, translations)
     }
@@ -558,12 +606,21 @@ internal class DesktopSubtitleTranslationEngine(
         targetLanguage: String,
         onProgress: (Int) -> Unit,
         onPartial: ((List<String?>) -> Unit)? = null,
+        initialTranslations: List<String?>? = null,
+        checkpointFile: File? = null,
     ): List<String>? {
-        val result = MutableList<String?>(texts.size) { null }
+        val result = MutableList<String?>(texts.size) { index ->
+            initialTranslations?.getOrNull(index)?.takeIf { it.isNotBlank() }
+        }
         val chunks = planTranslationChunks(texts)
         if (chunks.isEmpty()) return texts
-        var doneChunks = 0
+        var doneChunks = chunks.count { chunk -> chunk.all { result[it] != null } }
+        if (doneChunks > 0) {
+            onProgress((doneChunks * 100) / chunks.size)
+            onPartial?.invoke(result.toList())
+        }
         for (chunkIndices in chunks) {
+            if (chunkIndices.all { result[it] != null }) continue
             val translatedChunk = requestTranslations(chunkIndices.map { texts[it] }, targetLanguage)
                 ?: return null
             chunkIndices.forEachIndexed { position, originalIndex ->
@@ -571,6 +628,7 @@ internal class DesktopSubtitleTranslationEngine(
                 if (!value.isNullOrBlank()) result[originalIndex] = value
             }
             doneChunks++
+            if (checkpointFile != null) writeCheckpoint(checkpointFile, result.toList())
             onProgress((doneChunks * 100) / chunks.size)
             onPartial?.invoke(result.toList())
         }

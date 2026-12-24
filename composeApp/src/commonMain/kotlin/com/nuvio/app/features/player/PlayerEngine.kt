@@ -27,6 +27,8 @@ interface PlayerEngineController {
     fun selectAudioTrack(index: Int)
     fun selectSubtitleTrack(index: Int)
     fun setSubtitleUri(url: String)
+    /** Stable video identity (not the signed stream URL) used to reuse saved subtitle translations. */
+    fun setSubtitleTranslationMediaIdentity(identity: String?) {}
     fun clearExternalSubtitle()
     fun clearExternalSubtitleAndSelect(trackIndex: Int)
     fun applySubtitleStyle(style: SubtitleStyleState, useLibass: Boolean = false) {}

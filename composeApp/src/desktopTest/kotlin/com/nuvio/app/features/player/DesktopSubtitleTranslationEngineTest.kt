@@ -208,6 +208,72 @@ class DesktopSubtitleTranslationEngineTest {
     }
 
     @Test
+    fun resumesPartialTranslationFromCheckpointAfterCancellation() = runTest {
+        val cacheDir = createTempDirectory("subtitle-translation-resume").toFile()
+        try {
+            val cueCount = 85
+            val srt = (0 until cueCount).joinToString("\n\n") { index ->
+                val start = index * 2
+                val end = start + 1
+                "${index + 1}\n00:00:${start.toString().padStart(2, '0')},000 --> 00:00:${end.toString().padStart(2, '0')},000\nLine $index"
+            }
+            var firstRequestCount = 0
+            val firstEngine = DesktopSubtitleTranslationEngine(
+                httpRequest = { _, _, _, body, _ ->
+                    firstRequestCount++
+                    if (firstRequestCount == 2) throw CancellationException("cancelled")
+                    rawResponse(jsonArray(formValues(body).map { "TR:$it" }))
+                },
+                sourceBytesReader = { _, _, _ -> srt.toByteArray() },
+                cacheDirProvider = { cacheDir },
+            )
+            assertFailsWith<CancellationException> {
+                firstEngine.translate(sourceUrl("srt"), emptyMap(), "tr")
+            }
+            assertEquals(2, firstRequestCount)
+            assertTrue(cacheDir.listFiles().orEmpty().any { it.name.startsWith("checkpoint_") })
+
+            val resumedLines = mutableListOf<String>()
+            val secondEngine = DesktopSubtitleTranslationEngine(
+                httpRequest = { _, _, _, body, _ ->
+                    val values = formValues(body)
+                    resumedLines += values
+                    rawResponse(jsonArray(values.map { "TR:$it" }))
+                },
+                sourceBytesReader = { _, _, _ -> srt.toByteArray() },
+                cacheDirProvider = { cacheDir },
+            )
+            val progress = mutableListOf<Int>()
+            val partialContents = mutableListOf<String>()
+
+            val path = secondEngine.translate(
+                url = sourceUrl("srt"),
+                headers = emptyMap(),
+                targetLanguage = "tr",
+                onProgress = progress::add,
+                onPartialPath = { partialPath -> partialContents += File(partialPath).readText() },
+            )
+
+            assertEquals(45, resumedLines.size)
+            assertEquals("Line 40", resumedLines.first())
+            assertEquals("Line 84", resumedLines.last())
+            assertEquals(listOf(0, 33, 66, 100, 100), progress)
+            assertTrue(partialContents.first().contains("TR:Line 0"))
+            assertTrue(partialContents.first().contains("TR:Line 39"))
+            assertFalse(partialContents.first().contains("TR:Line 40"))
+            val finalText = File(assertNotNull(path)).readText()
+            assertTrue(finalText.contains("TR:Line 0"))
+            assertTrue(finalText.contains("TR:Line 84"))
+            val remaining = cacheDir.listFiles().orEmpty().map { it.name }
+            assertTrue(remaining.none { it.startsWith("checkpoint_") })
+            assertTrue(remaining.none { it.startsWith("partial_") })
+            assertTrue(remaining.any { it.startsWith("translated_") })
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun translatesAssDialogueTextWhileKeepingScriptAndTimingFields() = runTest {
         val cacheDir = createTempDirectory("subtitle-translation-ass").toFile()
         try {

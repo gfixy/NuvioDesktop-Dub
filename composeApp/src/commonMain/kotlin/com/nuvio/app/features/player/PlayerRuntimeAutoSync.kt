@@ -26,9 +26,19 @@ private fun PlayerScreenRuntime.externalSubtitleHeadersByUrl(): Map<String, Map<
 private fun PlayerScreenRuntime.currentAutoSyncCandidates(): List<AutoSyncSubtitleCandidate> =
     addonSubtitles.toAutoSyncCandidates(externalSubtitleHeadersByUrl())
 
+internal fun PlayerScreenRuntime.subtitleTranslationMediaIdentity(): String =
+    buildSubtitleTranslationMediaIdentity(
+        videoId = activeVideoId,
+        parentMetaId = parentMetaId,
+        seasonNumber = activeSeasonNumber,
+        episodeNumber = activeEpisodeNumber,
+        fallbackSourceUrl = if (activeTorrentInfoHash != null) p2pResolvedSourceUrl else activeSourceUrl,
+    )
+
 internal fun PlayerScreenRuntime.configureAutoSyncController(
     controller: PlayerEngineController,
 ) {
+    controller.setSubtitleTranslationMediaIdentity(subtitleTranslationMediaIdentity())
     controller.setAutoSyncContent(
         contentType = activeAddonSubtitleType.takeIf { it.isNotBlank() },
         videoId = activeVideoId?.takeIf { it.isNotBlank() },
@@ -76,7 +86,16 @@ internal fun PlayerScreenRuntime.BindAutoSyncRuntimeEffects() {
         preferredSubtitleSelectionApplied = false
         refreshTracks()
     }
-    LaunchedEffect(playerController, activeAddonSubtitleType, activeVideoId) {
+    LaunchedEffect(
+        playerController,
+        activeAddonSubtitleType,
+        activeVideoId,
+        activeSeasonNumber,
+        activeEpisodeNumber,
+        activeSourceUrl,
+        p2pResolvedSourceUrl,
+    ) {
+        playerController?.setSubtitleTranslationMediaIdentity(subtitleTranslationMediaIdentity())
         playerController?.setAutoSyncContent(
             contentType = activeAddonSubtitleType.takeIf { it.isNotBlank() },
             videoId = activeVideoId?.takeIf { it.isNotBlank() },

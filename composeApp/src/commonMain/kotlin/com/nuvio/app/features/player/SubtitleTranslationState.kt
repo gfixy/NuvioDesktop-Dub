@@ -40,6 +40,25 @@ internal fun addonSubtitleTranslationSourceKey(url: String): String =
 internal fun builtinSubtitleTranslationSourceKey(sourceUrl: String, trackId: String): String =
     "builtin:${fnv1a64Hex(sourceUrl.trim())}:${trackId.trim()}"
 
+/**
+ * Stable key for the playing video, so saved translations are still found when the stream URL
+ * changes between sessions (signed links, token refreshes, re-adding the same source).
+ */
+internal fun buildSubtitleTranslationMediaIdentity(
+    videoId: String?,
+    parentMetaId: String?,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    fallbackSourceUrl: String?,
+): String {
+    val vid = videoId?.trim().orEmpty()
+    val parent = parentMetaId?.trim().orEmpty()
+    if (vid.isNotEmpty() || parent.isNotEmpty()) {
+        return "video=$vid|parent=$parent|s=${seasonNumber ?: -1}|e=${episodeNumber ?: -1}"
+    }
+    return fallbackSourceUrl?.trim().orEmpty()
+}
+
 internal fun fnv1a64Hex(value: String): String {
     var hash = 0xcbf29ce484222325UL.toLong()
     for (character in value) {

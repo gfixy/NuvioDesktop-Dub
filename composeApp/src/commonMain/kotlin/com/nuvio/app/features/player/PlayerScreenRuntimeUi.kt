@@ -1977,7 +1977,7 @@ private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerCon
         playerSettingsUiState.subtitleTranslationLanguage,
     ) ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
     val translationEnabled = playerSettingsUiState.autoTranslateSubtitlesEnabled
-    val translationSourceUrl = if (activeTorrentInfoHash != null) p2pResolvedSourceUrl else activeSourceUrl
+    val translationSourceUrl = subtitleTranslationMediaIdentity()
     val selectedTrack = tracks.firstOrNull { it.index == selectedIndex && selectedIndex != -1 }
     val selectedTranslationKey = when {
         selectedAddon != null &&

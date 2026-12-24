@@ -142,6 +142,8 @@ internal class NativePlayerController(
     @Volatile
     private var activeEmbeddedSubtitleKey: String? = null
     @Volatile
+    private var subtitleTranslationMediaIdentity: String? = null
+    @Volatile
     private var subtitleTranslationToken: Long = 0L
     private var pendingSubtitleStyle: SubtitleStyleState? = null
     private var pendingUseLibass: Boolean = false
@@ -1296,6 +1298,10 @@ internal class NativePlayerController(
         }
     }
 
+    override fun setSubtitleTranslationMediaIdentity(identity: String?) {
+        subtitleTranslationMediaIdentity = identity?.trim()?.takeIf { it.isNotBlank() }
+    }
+
     override fun setSubtitleUri(url: String) {
         log.d { "setSubtitleUri ${url.toPlaybackLogKey()} handle=$handle" }
         activeExternalSubtitleUrl = url
@@ -1387,12 +1393,19 @@ internal class NativePlayerController(
             return
         }
         val mediaUrl = pendingSource?.sourceUrl ?: return
-        val sourceKey = builtinSubtitleTranslationSourceKey(mediaUrl, track.id)
+        val mediaIdentity = subtitleTranslationMediaIdentity ?: mediaUrl
+        val sourceKey = builtinSubtitleTranslationSourceKey(mediaIdentity, track.id)
+        val legacySourceKey = builtinSubtitleTranslationSourceKey(mediaUrl, track.id)
         val token = subtitleTranslationToken
         activeEmbeddedSubtitleKey = sourceKey
         val headers = pendingSource?.requestedHeaders.orEmpty()
         SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
         val savedPath = DesktopSubtitleTranslator.findSavedPath(sourceKey, targetLanguage)
+            ?: if (legacySourceKey != sourceKey) {
+                DesktopSubtitleTranslator.findSavedPath(legacySourceKey, targetLanguage)
+            } else {
+                null
+            }
         if (savedPath != null) {
             finishTranslationOnMain(
                 playerHandle = playerHandle,
@@ -1412,6 +1425,7 @@ internal class NativePlayerController(
             language = track.language,
             label = track.label,
             targetLanguage = targetLanguage,
+            mediaIdentity = mediaIdentity,
             onProgress = { progress ->
                 if (token == subtitleTranslationToken) {
                     SubtitleTranslationState.onProgress(sourceKey, targetLanguage, progress)
