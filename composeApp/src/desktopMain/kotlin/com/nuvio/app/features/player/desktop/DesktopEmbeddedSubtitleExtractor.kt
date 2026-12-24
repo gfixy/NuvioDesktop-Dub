@@ -237,7 +237,7 @@ internal object DesktopEmbeddedSubtitleExtractor {
                     val target = targetTrack
                     val codec = targetCodec
                     outerId = if (target != null && codec != null) {
-                        scanUnknownSizeCluster(stream, timestampScaleNs, target.number, codec, cues, languageHint, checkActive)
+                        scanUnknownSizeCluster(stream, timestampScaleNs, target.number, codec, cues, languageHint, checkActive, { reportProgress() })
                     } else {
                         skipUnknownSizeCluster(stream)
                     }
@@ -279,6 +279,7 @@ internal object DesktopEmbeddedSubtitleExtractor {
                             cues = cues,
                             languageHint = languageHint,
                             checkActive = checkActive,
+                            reportProgress = { reportProgress() },
                         )
                         emitPartialCues()
                     }
@@ -303,11 +304,13 @@ internal object DesktopEmbeddedSubtitleExtractor {
         cues: MutableList<ExtractedCue>,
         languageHint: String?,
         checkActive: () -> Unit,
+        reportProgress: () -> Unit,
     ) {
         val start = stream.bytesRead
         var clusterMs = 0L
         while (stream.bytesRead - start < clusterSize) {
             checkActive()
+            reportProgress()
             val id = stream.readId()
             if (id <= 0) throw EofException()
             val childSize = stream.readSize()
@@ -352,10 +355,12 @@ internal object DesktopEmbeddedSubtitleExtractor {
         cues: MutableList<ExtractedCue>,
         languageHint: String?,
         checkActive: () -> Unit,
+        reportProgress: () -> Unit,
     ): Long {
         var clusterMs = 0L
         while (true) {
             checkActive()
+            reportProgress()
             val id = stream.readId()
             if (id <= 0) return -1L
             if (id !in clusterChildIds) return id

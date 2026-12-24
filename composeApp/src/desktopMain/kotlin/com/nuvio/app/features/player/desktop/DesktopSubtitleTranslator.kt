@@ -40,7 +40,6 @@ import okhttp3.Request
  */
 internal object DesktopSubtitleTranslator {
     private const val BUILTIN_SOURCE_LABEL = "builtin"
-    private const val EXTRACTION_PROGRESS_PERCENT = 40
     private const val EXTRACT_PROGRESS_PERCENT = 50
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -176,23 +175,17 @@ internal object DesktopSubtitleTranslator {
                     extractionCheckpoint = extractionCheckpoint,
                     onProgress = { progress ->
                         if (requestId.get() == id) {
-                            onProgress((progress * EXTRACTION_PROGRESS_PERCENT) / 100)
+                            onProgress((progress * EXTRACT_PROGRESS_PERCENT) / 100)
                         }
                     },
                     onPartialSrt = { srtPrefix ->
+                        // The prefix is a small part of the still growing subtitle, so its own
+                        // progress (always close to 100%) must not drive the overall bar.
                         runBlocking {
                             engine.translateTimedTextProgressively(
                                 content = srtPrefix,
                                 targetLanguage = target,
                                 checkpointFile = extractionCheckpoint,
-                                onProgress = { progress ->
-                                    if (requestId.get() == id) {
-                                        onProgress(
-                                            EXTRACTION_PROGRESS_PERCENT +
-                                                (progress * (EXTRACT_PROGRESS_PERCENT - EXTRACTION_PROGRESS_PERCENT)) / 100,
-                                        )
-                                    }
-                                },
                                 onTranslated = writeExtractionPartial,
                             )
                         }
