@@ -145,6 +145,9 @@ internal class NativePlayerController(
     private var subtitleTranslationMediaIdentity: String? = null
     @Volatile
     private var subtitleTranslationToken: Long = 0L
+    private val partialSubtitleLock = Any()
+    private var pendingPartialSubtitle: PendingPartialSubtitle? = null
+    private var partialSubtitleDispatchScheduled: Boolean = false
     private var pendingSubtitleStyle: SubtitleStyleState? = null
     private var pendingUseLibass: Boolean = false
     private var lastSentControlsStructureKey: NativeControlsStructureKey? = null
@@ -1315,24 +1318,21 @@ internal class NativePlayerController(
 
     private fun cancelSubtitleTranslation() {
         subtitleTranslationToken++
+        clearPendingPartialSubtitle()
         DesktopSubtitleTranslator.cancel()
         SubtitleTranslationState.reset()
     }
 
     private fun scheduleTranslatedSubtitle(playerHandle: Long, url: String) {
         val settings = PlayerSettingsRepository.uiState.value
-        if (!settings.autoTranslateSubtitlesEnabled) {
-            SubtitleTranslationState.reset()
-            return
-        }
         val token = subtitleTranslationToken
         val targetLanguage = normalizeSubtitleTranslationLanguage(settings.subtitleTranslationLanguage)
             ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
         val sourceKey = addonSubtitleTranslationSourceKey(url)
         val headers = pendingSource?.requestedHeaders.orEmpty()
-        SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
         val savedPath = DesktopSubtitleTranslator.findSavedPath(sourceKey, targetLanguage)
         if (savedPath != null) {
+            SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
             finishTranslationOnMain(
                 playerHandle = playerHandle,
                 token = token,
@@ -1344,6 +1344,11 @@ internal class NativePlayerController(
             )
             return
         }
+        if (!settings.autoTranslateSubtitlesEnabled) {
+            SubtitleTranslationState.reset()
+            return
+        }
+        SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
         DesktopSubtitleTranslator.translateAddonAsync(
             url = url,
             headers = headers,
@@ -1354,15 +1359,13 @@ internal class NativePlayerController(
                 }
             },
             onPartial = { partialPath ->
-                SwingUtilities.invokeLater {
-                    showPartialTranslatedSubtitle(
-                        playerHandle = playerHandle,
-                        token = token,
-                        expectedAddonUrl = url,
-                        expectedEmbeddedKey = null,
-                        partialPath = partialPath,
-                    )
-                }
+                queuePartialTranslatedSubtitle(
+                    playerHandle = playerHandle,
+                    token = token,
+                    expectedAddonUrl = url,
+                    expectedEmbeddedKey = null,
+                    partialPath = partialPath,
+                )
             },
             onTranslated = { translatedPath ->
                 SwingUtilities.invokeLater {
@@ -1384,10 +1387,6 @@ internal class NativePlayerController(
         val settings = PlayerSettingsRepository.uiState.value
         val targetLanguage = normalizeSubtitleTranslationLanguage(settings.subtitleTranslationLanguage)
             ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
-        if (!settings.autoTranslateSubtitlesEnabled) {
-            SubtitleTranslationState.reset()
-            return
-        }
         if (!isTranslatableSubtitleLanguage(track.language, targetLanguage)) {
             SubtitleTranslationState.reset()
             return
@@ -1397,9 +1396,7 @@ internal class NativePlayerController(
         val sourceKey = builtinSubtitleTranslationSourceKey(mediaIdentity, track.id)
         val legacySourceKey = builtinSubtitleTranslationSourceKey(mediaUrl, track.id)
         val token = subtitleTranslationToken
-        activeEmbeddedSubtitleKey = sourceKey
         val headers = pendingSource?.requestedHeaders.orEmpty()
-        SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
         val savedPath = DesktopSubtitleTranslator.findSavedPath(sourceKey, targetLanguage)
             ?: if (legacySourceKey != sourceKey) {
                 DesktopSubtitleTranslator.findSavedPath(legacySourceKey, targetLanguage)
@@ -1407,6 +1404,8 @@ internal class NativePlayerController(
                 null
             }
         if (savedPath != null) {
+            activeEmbeddedSubtitleKey = sourceKey
+            SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
             finishTranslationOnMain(
                 playerHandle = playerHandle,
                 token = token,
@@ -1418,6 +1417,12 @@ internal class NativePlayerController(
             )
             return
         }
+        if (!settings.autoTranslateSubtitlesEnabled) {
+            SubtitleTranslationState.reset()
+            return
+        }
+        activeEmbeddedSubtitleKey = sourceKey
+        SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
         DesktopSubtitleTranslator.translateBuiltinAsync(
             mediaUrl = mediaUrl,
             headers = headers,
@@ -1432,15 +1437,13 @@ internal class NativePlayerController(
                 }
             },
             onPartial = { partialPath ->
-                SwingUtilities.invokeLater {
-                    showPartialTranslatedSubtitle(
-                        playerHandle = playerHandle,
-                        token = token,
-                        expectedAddonUrl = null,
-                        expectedEmbeddedKey = sourceKey,
-                        partialPath = partialPath,
-                    )
-                }
+                queuePartialTranslatedSubtitle(
+                    playerHandle = playerHandle,
+                    token = token,
+                    expectedAddonUrl = null,
+                    expectedEmbeddedKey = sourceKey,
+                    partialPath = partialPath,
+                )
             },
             onTranslated = { translatedPath ->
                 SwingUtilities.invokeLater {
@@ -1456,6 +1459,59 @@ internal class NativePlayerController(
                 }
             },
         )
+    }
+
+    private data class PendingPartialSubtitle(
+        val playerHandle: Long,
+        val token: Long,
+        val expectedAddonUrl: String?,
+        val expectedEmbeddedKey: String?,
+        val partialPath: String,
+    )
+
+    /**
+     * Partial updates arrive faster than mpv can swap subtitle files. Keep only the newest one so
+     * the player always loads an existing file and never falls behind on stale partial files.
+     */
+    private fun queuePartialTranslatedSubtitle(
+        playerHandle: Long,
+        token: Long,
+        expectedAddonUrl: String?,
+        expectedEmbeddedKey: String?,
+        partialPath: String,
+    ) {
+        val pending = PendingPartialSubtitle(
+            playerHandle = playerHandle,
+            token = token,
+            expectedAddonUrl = expectedAddonUrl,
+            expectedEmbeddedKey = expectedEmbeddedKey,
+            partialPath = partialPath,
+        )
+        val shouldSchedule = synchronized(partialSubtitleLock) {
+            pendingPartialSubtitle = pending
+            if (partialSubtitleDispatchScheduled) {
+                false
+            } else {
+                partialSubtitleDispatchScheduled = true
+                true
+            }
+        }
+        if (!shouldSchedule) return
+        SwingUtilities.invokeLater {
+            val latest = synchronized(partialSubtitleLock) {
+                partialSubtitleDispatchScheduled = false
+                pendingPartialSubtitle.also { pendingPartialSubtitle = null }
+            }
+            if (latest != null) {
+                showPartialTranslatedSubtitle(
+                    playerHandle = latest.playerHandle,
+                    token = latest.token,
+                    expectedAddonUrl = latest.expectedAddonUrl,
+                    expectedEmbeddedKey = latest.expectedEmbeddedKey,
+                    partialPath = latest.partialPath,
+                )
+            }
+        }
     }
 
     private fun showPartialTranslatedSubtitle(
@@ -1518,6 +1574,12 @@ internal class NativePlayerController(
         activeEmbeddedSubtitleKey = null
         cancelSubtitleTranslation()
         handle.takeIf { it != 0L }?.let(NativePlayerBridge::clearExternalSubtitles)
+    }
+
+    private fun clearPendingPartialSubtitle() {
+        synchronized(partialSubtitleLock) {
+            pendingPartialSubtitle = null
+        }
     }
 
     override fun clearExternalSubtitleAndSelect(trackIndex: Int) {

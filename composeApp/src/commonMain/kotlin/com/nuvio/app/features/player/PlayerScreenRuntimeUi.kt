@@ -1981,18 +1981,21 @@ private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerCon
     val selectedTrack = tracks.firstOrNull { it.index == selectedIndex && selectedIndex != -1 }
     val selectedTranslationKey = when {
         selectedAddon != null &&
-            translationEnabled &&
             isTranslatableAddonSubtitleForLanguage(selectedAddon, translationTargetLanguage) ->
             addonSubtitleTranslationSourceKey(selectedAddon.url)
         selectedTrack != null &&
-            translationEnabled &&
             !translationSourceUrl.isNullOrBlank() &&
             isTranslatableSubtitleLanguage(selectedTrack.language, translationTargetLanguage) ->
             builtinSubtitleTranslationSourceKey(translationSourceUrl, selectedTrack.id)
         else -> null
     }
+    val selectedHasSavedTranslation = selectedTranslationKey != null &&
+        savedTranslations.any {
+            it.sourceKey == selectedTranslationKey && it.targetLanguage == translationTargetLanguage
+        }
     if (selectedTranslationKey != null &&
-        translationStatus.isActiveFor(selectedTranslationKey, translationTargetLanguage)
+        (translationStatus.isActiveFor(selectedTranslationKey, translationTargetLanguage) ||
+            selectedHasSavedTranslation)
     ) {
         selectedLanguageKey = SubtitleTranslatedLanguageKey
     }
