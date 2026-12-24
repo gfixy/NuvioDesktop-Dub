@@ -101,6 +101,11 @@ internal class DesktopTranslatedSubtitleStore(
     fun sourceCacheFile(sourceKey: String, extension: String): File =
         File(directory(), "source_${subtitleTranslationSha1Hex(sourceKey)}.$extension")
 
+    fun extractionCheckpointFile(sourceKey: String, targetLanguage: String): File =
+        File(directory(), "checkpoint_extract_${subtitleTranslationSha1Hex("$sourceKey\n$targetLanguage")}.json")
+
+    fun subtitlesDirectoryFile(): File = directory()
+
     private fun persistLocked() {
         val file = indexFile()
         val temp = File(file.parentFile, "${file.name}.tmp")

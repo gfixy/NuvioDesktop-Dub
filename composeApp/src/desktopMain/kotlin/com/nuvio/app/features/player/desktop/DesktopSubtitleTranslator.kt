@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -39,6 +40,7 @@ import okhttp3.Request
  */
 internal object DesktopSubtitleTranslator {
     private const val BUILTIN_SOURCE_LABEL = "builtin"
+    private const val EXTRACTION_PROGRESS_PERCENT = 40
     private const val EXTRACT_PROGRESS_PERCENT = 50
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -147,7 +149,22 @@ internal object DesktopSubtitleTranslator {
                 if (requestId.get() == id) onTranslated(savedPath)
                 return@launch
             }
-            val path = try {
+            val extractionCheckpoint = store.extractionCheckpointFile(sourceKey, target)
+        val extractionPartialPrefix = "partial_extract_${subtitleTranslationSha1Hex("$sourceKey\n$target")}"
+        var extractionPartialIndex = 0
+        val writeExtractionPartial: (String) -> Unit = { translatedText ->
+            if (requestId.get() == id) {
+                extractionPartialIndex++
+                writePartialSrtFile(
+                    cacheDir = store.subtitlesDirectoryFile(),
+                    prefix = extractionPartialPrefix,
+                    index = extractionPartialIndex,
+                    language = target,
+                    content = translatedText,
+                )?.let { partialFile -> onPartial(partialFile.absolutePath) }
+            }
+        }
+        val path = try {
                 val extracted = loadOrExtractBuiltin(
                     mediaUrl = mediaUrl,
                     headers = headers,
@@ -156,9 +173,28 @@ internal object DesktopSubtitleTranslator {
                     language = language,
                     sourceKey = sourceKey,
                     legacySourceKey = legacySourceKey,
+                    extractionCheckpoint = extractionCheckpoint,
                     onProgress = { progress ->
                         if (requestId.get() == id) {
-                            onProgress((progress * EXTRACT_PROGRESS_PERCENT) / 100)
+                            onProgress((progress * EXTRACTION_PROGRESS_PERCENT) / 100)
+                        }
+                    },
+                    onPartialSrt = { srtPrefix ->
+                        runBlocking {
+                            engine.translateTimedTextProgressively(
+                                content = srtPrefix,
+                                targetLanguage = target,
+                                checkpointFile = extractionCheckpoint,
+                                onProgress = { progress ->
+                                    if (requestId.get() == id) {
+                                        onProgress(
+                                            EXTRACTION_PROGRESS_PERCENT +
+                                                (progress * (EXTRACT_PROGRESS_PERCENT - EXTRACTION_PROGRESS_PERCENT)) / 100,
+                                        )
+                                    }
+                                },
+                                onTranslated = writeExtractionPartial,
+                            )
                         }
                     },
                 )
@@ -179,6 +215,7 @@ internal object DesktopSubtitleTranslator {
                         },
                         languageHint = language,
                         onPartialPath = { path -> if (requestId.get() == id) onPartial(path) },
+                        seedCheckpointFile = extractionCheckpoint,
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -188,6 +225,10 @@ internal object DesktopSubtitleTranslator {
             }
             if (requestId.get() != id) return@launch
             if (path != null) {
+                extractionCheckpoint.delete()
+                store.subtitlesDirectoryFile().listFiles()
+                    ?.filter { it.name.startsWith("${extractionPartialPrefix}_") }
+                    ?.forEach { it.delete() }
                 val record = store.save(
                     sourceKey = sourceKey,
                     targetLanguage = target,
@@ -210,7 +251,9 @@ internal object DesktopSubtitleTranslator {
         language: String,
         sourceKey: String,
         legacySourceKey: String? = null,
+        extractionCheckpoint: File? = null,
         onProgress: (Int) -> Unit,
+        onPartialSrt: ((String) -> Unit)? = null,
     ): Pair<String, String>? {
         val sourceCacheFiles = listOfNotNull(
             store.sourceCacheFile(sourceKey, "srt"),
@@ -233,6 +276,7 @@ internal object DesktopSubtitleTranslator {
             trackLabel = label,
             languageHint = language,
             onProgress = onProgress,
+            onPartialSrt = if (extractionCheckpoint != null) onPartialSrt else null,
         ) ?: return null
         runCatching {
             val temp = File(sourceCache.parentFile, "${sourceCache.name}.tmp")
@@ -244,6 +288,28 @@ internal object DesktopSubtitleTranslator {
         }
         return extracted.content to extracted.format
     }
+}
+
+internal fun writePartialSrtFile(
+    cacheDir: File,
+    prefix: String,
+    index: Int,
+    language: String,
+    content: String,
+): File? {
+    if (!cacheDir.isDirectory && !cacheDir.mkdirs()) return null
+    val partial = File(cacheDir, "${prefix}_${index}_$language.srt")
+    val partialTemp = File(cacheDir, "${partial.name}.tmp")
+    val written = runCatching {
+        partialTemp.writeText(content, Charsets.UTF_8)
+        if (partialTemp.renameTo(partial)) {
+            true
+        } else {
+            partialTemp.delete()
+            false
+        }
+    }.getOrDefault(false)
+    return partial.takeIf { written }
 }
 
 internal class DesktopSubtitleTranslationEngine(
@@ -329,6 +395,7 @@ internal class DesktopSubtitleTranslationEngine(
         onProgress: (Int) -> Unit = {},
         languageHint: String? = null,
         onPartialPath: ((String) -> Unit)? = null,
+        seedCheckpointFile: File? = null,
     ): String? {
         val language = normalizeSubtitleTranslationLanguage(targetLanguage)
             ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
@@ -353,6 +420,9 @@ internal class DesktopSubtitleTranslationEngine(
             ?.filter { it.name.startsWith("partial_${cacheKey}_") }
             ?.forEach { it.delete() }
         val checkpoint = checkpointFile(cacheDir, cacheKey, language)
+        if (seedCheckpointFile != null && seedCheckpointFile.isFile && !checkpoint.isFile) {
+            runCatching { seedCheckpointFile.copyTo(checkpoint, overwrite = true) }
+        }
         val partialFiles = mutableListOf<File>()
         var partialIndex = 0
         val onPartialContent: ((String) -> Unit)? = onPartialPath?.let { callback ->
@@ -406,7 +476,9 @@ internal class DesktopSubtitleTranslationEngine(
         val parsed = runCatching {
             json.decodeFromString<List<String?>>(file.readText(Charsets.UTF_8))
         }.getOrNull() ?: return null
-        return parsed.takeIf { it.size == expectedSize }
+        if (parsed.size > expectedSize) return null
+        // Extraction grows the cue list over time, so an older checkpoint can be shorter.
+        return if (parsed.size == expectedSize) parsed else parsed + List(expectedSize - parsed.size) { null }
     }
 
     private fun writeCheckpoint(file: File, values: List<String?>) {
@@ -474,6 +546,57 @@ internal class DesktopSubtitleTranslationEngine(
             checkpointFile = checkpointFile,
         ) ?: return null
         return buildTimedText(lines, edits, translations)
+    }
+
+    /**
+     * Translates a prefix of an SRT that is still being extracted. Already translated cues are read
+     * from the checkpoint and pushed out through [onTranslated] right away, so the viewer sees
+     * translated lines while the rest of the embedded subtitle is still being extracted.
+     */
+    suspend fun translateTimedTextProgressively(
+        content: String,
+        targetLanguage: String,
+        checkpointFile: File,
+        onProgress: (Int) -> Unit = {},
+        onTranslated: (String) -> Unit,
+    ) {
+        val normalized = content.replace("\r\n", "\n").replace('\r', '\n')
+        val lines = normalized.split('\n')
+        val edits = mutableListOf<CueTextEdit>()
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            if (line.contains("-->")) {
+                var next = index + 1
+                val textLines = mutableListOf<String>()
+                while (next < lines.size && lines[next].isNotBlank()) {
+                    textLines += lines[next].trim()
+                    next++
+                }
+                if (textLines.isNotEmpty()) {
+                    edits += CueTextEdit(
+                        lineIndex = index + 1,
+                        extraLineCount = textLines.size - 1,
+                        text = textLines.joinToString(" "),
+                    )
+                }
+                index = next
+            } else {
+                index++
+            }
+        }
+        if (edits.isEmpty()) return
+        val translations = translateBatch(
+            texts = edits.map { cleanMarkup(it.text) },
+            targetLanguage = targetLanguage,
+            onProgress = onProgress,
+            onPartial = { partial ->
+                onTranslated(buildTimedText(lines, edits, partial))
+            },
+            initialTranslations = readCheckpoint(checkpointFile, edits.size),
+            checkpointFile = checkpointFile,
+        ) ?: return
+        onTranslated(buildTimedText(lines, edits, translations))
     }
 
     private fun buildTimedText(
@@ -620,10 +743,11 @@ internal class DesktopSubtitleTranslationEngine(
             onPartial?.invoke(result.toList())
         }
         for (chunkIndices in chunks) {
-            if (chunkIndices.all { result[it] != null }) continue
-            val translatedChunk = requestTranslations(chunkIndices.map { texts[it] }, targetLanguage)
+            val missingIndices = chunkIndices.filter { result[it] == null }
+            if (missingIndices.isEmpty()) continue
+            val translatedChunk = requestTranslations(missingIndices.map { texts[it] }, targetLanguage)
                 ?: return null
-            chunkIndices.forEachIndexed { position, originalIndex ->
+            missingIndices.forEachIndexed { position, originalIndex ->
                 val value = translatedChunk.getOrNull(position)
                 if (!value.isNullOrBlank()) result[originalIndex] = value
             }

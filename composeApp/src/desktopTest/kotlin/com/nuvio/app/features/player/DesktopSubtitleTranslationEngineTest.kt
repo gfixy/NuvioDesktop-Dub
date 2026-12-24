@@ -538,6 +538,68 @@ class DesktopSubtitleTranslationEngineTest {
     }
 
     @Test
+    fun translatesExtractedPrefixAndReusesCheckpointForFullSubtitle() = runTest {
+        val cacheDir = createTempDirectory("subtitle-translation-progressive").toFile()
+        try {
+            val requestedLines = mutableListOf<String>()
+            val engine = DesktopSubtitleTranslationEngine(
+                httpRequest = { _, _, _, body, _ ->
+                    val values = formValues(body)
+                    requestedLines += values
+                    rawResponse(jsonArray(values.map { "TR:$it" }))
+                },
+                sourceBytesReader = { _, _, _ -> null },
+                cacheDirProvider = { cacheDir },
+            )
+            val checkpoint = File(cacheDir, "checkpoint_extract_demo.json")
+            val prefix = """
+                1
+                00:00:01,000 --> 00:00:03,000
+                Hello world
+
+                2
+                00:00:04,000 --> 00:00:06,000
+                Second line
+            """.trimIndent()
+            val progressiveOutputs = mutableListOf<String>()
+
+            engine.translateTimedTextProgressively(
+                content = prefix,
+                targetLanguage = "tr",
+                checkpointFile = checkpoint,
+                onTranslated = progressiveOutputs::add,
+            )
+
+            val shown = progressiveOutputs.last()
+            assertTrue(shown.contains("TR:Hello world"))
+            assertTrue(shown.contains("TR:Second line"))
+            assertTrue(checkpoint.isFile)
+
+            val full = """
+                $prefix
+
+                3
+                00:00:07,000 --> 00:00:09,000
+                Third line
+            """.trimIndent()
+            val path = engine.translateContent(
+                content = full,
+                format = "srt",
+                targetLanguage = "tr",
+                seedCheckpointFile = checkpoint,
+            )
+
+            val translated = File(assertNotNull(path)).readText()
+            assertTrue(translated.contains("TR:Hello world"))
+            assertTrue(translated.contains("TR:Second line"))
+            assertTrue(translated.contains("TR:Third line"))
+            assertEquals(listOf("Hello world", "Second line", "Third line"), requestedLines)
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun savedTranslationsPersistInDataStoreAndAreFoundAfterReload() {
         val dir = createTempDirectory("subtitle-translation-store").toFile()
         try {

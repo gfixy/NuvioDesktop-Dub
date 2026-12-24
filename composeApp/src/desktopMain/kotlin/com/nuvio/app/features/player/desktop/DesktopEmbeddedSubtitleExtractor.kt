@@ -80,6 +80,7 @@ internal object DesktopEmbeddedSubtitleExtractor {
         trackLabel: String? = null,
         languageHint: String? = null,
         onProgress: (Int) -> Unit = {},
+        onPartialSrt: ((String) -> Unit)? = null,
     ): ExtractedSubtitle? = withContext(Dispatchers.IO) {
         val context = currentCoroutineContext()
         openMediaStream(mediaUrl, headers)?.use { opened ->
@@ -97,6 +98,7 @@ internal object DesktopEmbeddedSubtitleExtractor {
                         languageHint = languageHint,
                         checkActive = { context.ensureActive() },
                         onProgress = onProgress,
+                        onPartialSrt = onPartialSrt,
                     )
                     if (result != null) onProgress(100)
                     result
@@ -168,6 +170,7 @@ internal object DesktopEmbeddedSubtitleExtractor {
         languageHint: String?,
         checkActive: () -> Unit,
         onProgress: (Int) -> Unit,
+        onPartialSrt: ((String) -> Unit)? = null,
     ): ExtractedSubtitle? {
         val marker = ByteArray(4)
         input.mark(4)
@@ -204,6 +207,15 @@ internal object DesktopEmbeddedSubtitleExtractor {
         var targetCodec: String? = null
         val cues = mutableListOf<ExtractedCue>()
         var lastProgress = 0
+        var emittedCueCount = 0
+
+        fun emitPartialCues() {
+            val callback = onPartialSrt ?: return
+            if (cues.size - emittedCueCount < 20) return
+            val partial = buildSrt(cues) ?: return
+            emittedCueCount = cues.size
+            callback(partial)
+        }
 
         fun reportProgress() {
             val total = totalBytes ?: return
@@ -229,6 +241,7 @@ internal object DesktopEmbeddedSubtitleExtractor {
                     } else {
                         skipUnknownSizeCluster(stream)
                     }
+                    emitPartialCues()
                     continue
                 }
                 throw MalformedException()
@@ -267,6 +280,7 @@ internal object DesktopEmbeddedSubtitleExtractor {
                             languageHint = languageHint,
                             checkActive = checkActive,
                         )
+                        emitPartialCues()
                     }
                 }
                 else -> stream.skip(size)
