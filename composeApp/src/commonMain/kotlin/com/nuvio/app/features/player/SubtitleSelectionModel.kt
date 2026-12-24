@@ -2,6 +2,7 @@ package com.nuvio.app.features.player
 
 internal const val SubtitleOffLanguageKey = "__off__"
 internal const val SubtitleUnknownLanguageKey = "__unknown__"
+internal const val SubtitleTranslatedLanguageKey = "__translated__"
 
 internal data class SubtitleLanguageItem(
     val key: String,
@@ -131,6 +132,84 @@ internal fun subtitleOptionsRailEmptyContent(
         SubtitleOptionsRailEmptyContent.NO_SUBTITLES
     }
 }
+
+private val UnknownSubtitleTranslationLanguages = setOf(
+    "und",
+    "unk",
+    "unknown",
+    "none",
+    "forced",
+    "device",
+    "original",
+    "default",
+    SubtitleUnknownLanguageKey,
+    SubtitleOffLanguageKey,
+)
+
+internal fun isTranslatableSubtitleLanguage(
+    language: String?,
+    targetLanguage: String,
+): Boolean {
+    val target = normalizeSubtitleTranslationLanguage(targetLanguage) ?: return false
+    val rawLanguage = language?.trim().orEmpty()
+    if (rawLanguage.isEmpty()) return true
+    val normalized = normalizeLanguageCode(rawLanguage) ?: return true
+    if (normalized in UnknownSubtitleTranslationLanguages || normalized.startsWith("__")) return true
+    return !languageMatchesPreference(rawLanguage, target)
+}
+
+internal fun isTranslatableAddonSubtitleForLanguage(
+    subtitle: AddonSubtitle,
+    targetLanguage: String,
+): Boolean = isTranslatableSubtitleLanguage(subtitle.language, targetLanguage)
+
+/**
+ * Lists the subtitles that have a saved translation (or one in progress) for [targetLanguage],
+ * so the Translated rail only shows subtitles that were actually translated.
+ */
+internal fun buildTranslatedSubtitleSelectionOptions(
+    addonSubtitles: List<AddonSubtitle>,
+    subtitleTracks: List<SubtitleTrack>,
+    savedTranslations: List<SavedSubtitleTranslation>,
+    targetLanguage: String,
+    sourceUrl: String?,
+    activeSourceKey: String? = null,
+): List<SubtitleSelectionOption> {
+    val target = normalizeSubtitleTranslationLanguage(targetLanguage) ?: return emptyList()
+    val activeKey = activeSourceKey?.takeIf { it.isNotBlank() }
+    val knownKeys = savedTranslations
+        .asSequence()
+        .filter { it.targetLanguage == target }
+        .map { it.sourceKey }
+        .toMutableSet()
+    if (activeKey != null) knownKeys += activeKey
+    if (knownKeys.isEmpty()) return emptyList()
+
+    val seenAddonIds = mutableSetOf<String>()
+    val addonOptions = addonSubtitles
+        .filter { subtitle ->
+            val key = addonSubtitleTranslationSourceKey(subtitle.url)
+            key in knownKeys && isTranslatableAddonSubtitleForLanguage(subtitle, target)
+        }
+        .map(SubtitleSelectionOption::Addon)
+        .filter { seenAddonIds.add(it.id) }
+
+    val normalizedSourceUrl = sourceUrl?.trim().orEmpty()
+    val builtInOptions = if (normalizedSourceUrl.isEmpty()) {
+        emptyList()
+    } else {
+        subtitleTracks
+            .filter { track ->
+                val key = builtinSubtitleTranslationSourceKey(normalizedSourceUrl, track.id)
+                key in knownKeys && isTranslatableSubtitleLanguage(track.language, target)
+            }
+            .map(SubtitleSelectionOption::BuiltIn)
+    }
+    return addonOptions + builtInOptions
+}
+
+internal fun translatedSubtitleLanguageItem(optionCount: Int): SubtitleLanguageItem? =
+    optionCount.takeIf { it > 0 }?.let { SubtitleLanguageItem(SubtitleTranslatedLanguageKey, it) }
 
 internal fun selectedSubtitleLanguageKey(
     subtitleTracks: List<SubtitleTrack>,

@@ -41,6 +41,7 @@ internal fun PlaybackSubtitleSettings(
 ) {
     var showPreferredSubtitleDialog by remember { mutableStateOf(false) }
     var showSecondarySubtitleDialog by remember { mutableStateOf(false) }
+    var showTranslationLanguageDialog by remember { mutableStateOf(false) }
     var showLibassRenderScaleDialog by remember { mutableStateOf(false) }
     var showLibassRenderModeDialog by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
@@ -113,6 +114,14 @@ internal fun PlaybackSubtitleSettings(
                     enabled = !settings.externalPlayerEnabled,
                     isTablet = isTablet,
                     onCheckedChange = PlayerSettingsRepository::setAutoTranslateSubtitlesEnabled,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.settings_playback_subtitle_translation_language),
+                    description = languageLabelForCode(settings.subtitleTranslationLanguage),
+                    enabled = !settings.externalPlayerEnabled,
+                    isTablet = isTablet,
+                    onClick = { showTranslationLanguageDialog = true },
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 val hasPreferredSubtitleLanguage = hasPreferredSubtitleLanguage(
@@ -226,6 +235,21 @@ internal fun PlaybackSubtitleSettings(
                 showSecondarySubtitleDialog = false
             },
             onDismiss = { showSecondarySubtitleDialog = false },
+        )
+    }
+
+    if (showTranslationLanguageDialog) {
+        LanguageSelectionDialog(
+            title = stringResource(Res.string.settings_playback_subtitle_translation_language),
+            options = AvailableLanguageOptions.map { option ->
+                LanguageSelectionOption(option.code, stringResource(option.labelRes))
+            },
+            selectedValue = settings.subtitleTranslationLanguage,
+            onSelect = { value ->
+                value?.let(PlayerSettingsRepository::setSubtitleTranslationLanguage)
+                showTranslationLanguageDialog = false
+            },
+            onDismiss = { showTranslationLanguageDialog = false },
         )
     }
 

@@ -1989,6 +1989,61 @@ button:disabled {
   font-weight: 500;
 }
 
+#subtitlesButton {
+  position: relative;
+  overflow: visible;
+}
+
+#subtitlesButton.translating {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-accent) 55%, transparent);
+}
+
+#subtitlesButton .action-progress {
+  position: absolute;
+  top: -5px;
+  right: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: auto;
+  min-width: 20px;
+  margin: 0;
+  padding: 2px 5px;
+  overflow: visible;
+  clip: auto;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: 999px;
+  background: var(--theme-accent);
+  color: var(--theme-on-accent);
+  font-size: 10px;
+  line-height: 1.1;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+}
+
+#subtitlesButton .action-progress[hidden] {
+  display: none;
+}
+
+#subtitlesButton .action-progress.completed {
+  background: #2e9f5b;
+  color: #fff;
+}
+
+@media (max-width: 760px) {
+  #subtitlesButton .action-progress {
+    position: static;
+    min-width: 0;
+    margin-left: 2px;
+    border: 0;
+    box-shadow: none;
+  }
+}
+
 .action.playback-action {
   background: var(--theme-accent);
   color: var(--theme-on-accent);
@@ -2495,10 +2550,86 @@ button:disabled {
 
 .subtitle-translate-label {
   min-width: 0;
+  flex: 1 1 auto;
   color: var(--theme-text-secondary);
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
+}
+
+.subtitle-translation-language-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  max-width: 168px;
+  padding: 8px 12px;
+}
+
+.subtitle-translation-language-button #subtitleTranslationLanguageValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtitle-translation-language-button .font-row-chevron {
+  flex: 0 0 auto;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.subtitle-translation-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 0 8px;
+}
+
+.subtitle-translation-status[hidden] {
+  display: none;
+}
+
+.subtitle-translation-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--theme-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.subtitle-translation-status-percent {
+  flex: 0 0 auto;
+  color: var(--theme-text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.subtitle-translation-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .12);
+}
+
+.subtitle-translation-progress > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--theme-accent);
+  transition: width .2s ease;
+}
+
+.subtitle-translation-status.completed .subtitle-translation-status-text {
+  color: #7bd99b;
+}
+
+.subtitle-translation-status.completed .subtitle-translation-progress > span {
+  background: #2e9f5b;
 }
 
 #subtitleModal {
@@ -2650,6 +2781,15 @@ button:disabled {
   width: min(460px, 92vw);
   max-height: 80vh;
   gap: 12px;
+}
+
+.translation-language-picker-panel {
+  width: min(380px, 92vw);
+}
+
+.translation-language-picker-panel .track-list {
+  max-height: min(56vh, 480px);
+  overflow-y: auto;
 }
 
 .font-picker-panel .panel-actions {

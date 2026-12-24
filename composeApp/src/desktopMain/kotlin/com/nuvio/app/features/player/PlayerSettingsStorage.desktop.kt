@@ -80,6 +80,7 @@ internal actual object PlayerSettingsStorage {
     private const val rememberAudioDelayPerDeviceKey = "remember_audio_delay_per_device"
     private const val audioSourceAutoSyncEnabledKey = "audio_source_auto_sync_enabled"
     private const val autoTranslateSubtitlesEnabledKey = "auto_translate_subtitles_enabled"
+    private const val subtitleTranslationLanguageKey = "subtitle_translation_language"
     private const val persistAudioAmplificationKey = "persist_audio_amplification"
     private const val audioAmplificationDbKey = "audio_amplification_db"
     private const val downmixEnabledKey = "downmix_enabled"
@@ -177,6 +178,7 @@ internal actual object PlayerSettingsStorage {
         rememberAudioDelayPerDeviceKey,
         audioSourceAutoSyncEnabledKey,
         autoTranslateSubtitlesEnabledKey,
+        subtitleTranslationLanguageKey,
         persistAudioAmplificationKey,
         audioAmplificationDbKey,
         downmixEnabledKey,
@@ -373,6 +375,8 @@ internal actual object PlayerSettingsStorage {
     actual fun saveAudioSourceAutoSyncEnabled(enabled: Boolean) = saveBoolean(audioSourceAutoSyncEnabledKey, enabled)
     actual fun loadAutoTranslateSubtitlesEnabled(): Boolean? = loadBoolean(autoTranslateSubtitlesEnabledKey)
     actual fun saveAutoTranslateSubtitlesEnabled(enabled: Boolean) = saveBoolean(autoTranslateSubtitlesEnabledKey, enabled)
+    actual fun loadSubtitleTranslationLanguage(): String? = loadString(subtitleTranslationLanguageKey)
+    actual fun saveSubtitleTranslationLanguage(language: String) = saveString(subtitleTranslationLanguageKey, language)
     actual fun loadPersistAudioAmplification(): Boolean? = loadBoolean(persistAudioAmplificationKey)
     actual fun savePersistAudioAmplification(enabled: Boolean) = saveBoolean(persistAudioAmplificationKey, enabled)
     actual fun loadAudioAmplificationDb(): Int? = loadInt(audioAmplificationDbKey)
@@ -540,6 +544,7 @@ internal actual object PlayerSettingsStorage {
         loadRememberAudioDelayPerDevice()?.let { put(rememberAudioDelayPerDeviceKey, encodeSyncBoolean(it)) }
         loadAudioSourceAutoSyncEnabled()?.let { put(audioSourceAutoSyncEnabledKey, encodeSyncBoolean(it)) }
         loadAutoTranslateSubtitlesEnabled()?.let { put(autoTranslateSubtitlesEnabledKey, encodeSyncBoolean(it)) }
+        loadSubtitleTranslationLanguage()?.let { put(subtitleTranslationLanguageKey, encodeSyncString(it)) }
         loadPersistAudioAmplification()?.let { put(persistAudioAmplificationKey, encodeSyncBoolean(it)) }
         loadAudioAmplificationDb()?.let { put(audioAmplificationDbKey, encodeSyncInt(it)) }
         loadDownmixEnabled()?.let { put(downmixEnabledKey, encodeSyncBoolean(it)) }
@@ -644,6 +649,7 @@ internal actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(rememberAudioDelayPerDeviceKey)?.let(::saveRememberAudioDelayPerDevice)
         payload.decodeSyncBoolean(audioSourceAutoSyncEnabledKey)?.let(::saveAudioSourceAutoSyncEnabled)
         payload.decodeSyncBoolean(autoTranslateSubtitlesEnabledKey)?.let(::saveAutoTranslateSubtitlesEnabled)
+        payload.decodeSyncString(subtitleTranslationLanguageKey)?.let(::saveSubtitleTranslationLanguage)
         payload.decodeSyncBoolean(persistAudioAmplificationKey)?.let(::savePersistAudioAmplification)
         payload.decodeSyncInt(audioAmplificationDbKey)?.let(::saveAudioAmplificationDb)
         payload.decodeSyncBoolean(downmixEnabledKey)?.let(::saveDownmixEnabled)

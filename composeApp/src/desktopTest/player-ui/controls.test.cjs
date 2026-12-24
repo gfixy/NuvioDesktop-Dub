@@ -37,6 +37,8 @@ async function player(t, options) {
 const hidden = page => page.locator("#playerRoot").evaluate(el => el.classList.contains("chrome-hidden"));
 const commands = page => page.evaluate(() => window.events.splice(0).map(e => e.type)
   .filter(type => type !== "keepChromeVisible" && type !== "cursorActivity"));
+const controlEvents = page => page.evaluate(() => window.events.splice(0)
+  .filter(event => event.type !== "keepChromeVisible" && event.type !== "cursorActivity"));
 
 test("the wheel adjusts volume off the timeline and seeks over it or with shift", async t => {
   const page = await player(t);
@@ -155,4 +157,164 @@ test("the wheel leaves scrolling inside player menus alone", async t => {
   await commands(page);
   await page.dispatchEvent("#audioTrackList", "wheel", { deltaY: 100 });
   assert.deepEqual(await commands(page), []);
+});
+
+const subtitlePanelState = {
+  subtitlesLabel: "Subs",
+  onLabel: "On",
+  offLabel: "Off",
+  hasSelectedAddonSubtitle: true,
+  autoTranslateSubtitlesEnabled: true,
+  subtitleTranslateLabel: "Translate subtitles",
+  subtitleTranslationLanguageCode: "tr",
+  subtitleTranslationLanguageLabel: "Turkish",
+  subtitleTranslationLanguageTitle: "Translation language",
+  subtitleTranslationLanguageOptions: [
+    { code: "tr", label: "Turkish", isSelected: true },
+    { code: "de", label: "German", isSelected: false },
+  ],
+  subtitleLanguageItems: [
+    { key: "__off__", label: "None", count: 0, isSelected: false },
+    { key: "__translated__", label: "Translated (Turkish)", count: 1, isSelected: true },
+  ],
+  subtitleOptionItems: [
+    {
+      id: "addon:Addon:item-1:https://example.com/en.srt",
+      kind: "addon",
+      languageKey: "__translated__",
+      sourceLabel: "Addon",
+      title: "English",
+      isSelected: true,
+      index: 2,
+      fromTranslatedCategory: true,
+    },
+  ],
+  selectedSubtitleLanguageKey: "__translated__",
+  selectedSubtitleOptionId: "addon:Addon:item-1:https://example.com/en.srt",
+  subtitleTranslationActive: true,
+  subtitleTranslationProgressPercent: 64,
+  subtitleTranslationCompleted: false,
+  subtitleTranslatingLabel: "Translating...",
+  subtitleTranslatedCategoryLabel: "Translated (Turkish)",
+};
+
+test("CC button shows subtitle translation progress and completion", async t => {
+  const page = await player(t);
+  const button = page.locator("#subtitlesButton");
+  const progress = page.locator("#subtitlesProgress");
+  assert.equal(await progress.isVisible(), false);
+
+  await page.evaluate(() => window.playerControls({
+    subtitlesLabel: "Subs",
+    subtitleTranslatingLabel: "Translating...",
+    subtitleTranslatedCategoryLabel: "Translated",
+    subtitleTranslationActive: true,
+    subtitleTranslationProgressPercent: 42.6,
+    subtitleTranslationCompleted: false,
+  }));
+
+  assert.equal(await progress.isVisible(), true);
+  assert.equal(await progress.textContent(), "43%");
+  assert.equal(await button.evaluate(el => el.classList.contains("translating")), true);
+  assert.equal(await button.getAttribute("aria-busy"), "true");
+  assert.match(await button.getAttribute("aria-label"), /Translating\.\.\. 43%/);
+  assert.match(await button.getAttribute("title"), /Translating\.\.\. 43%/);
+
+  await page.evaluate(() => window.playerControls({
+    subtitleTranslationActive: false,
+    subtitleTranslationProgressPercent: 100,
+    subtitleTranslationCompleted: true,
+  }));
+
+  assert.equal(await progress.isVisible(), true);
+  assert.equal(await progress.textContent(), "✓");
+  assert.equal(await button.evaluate(el => el.classList.contains("translating")), false);
+  assert.equal(await button.evaluate(el => el.classList.contains("translated")), true);
+  assert.equal(await button.getAttribute("aria-busy"), "false");
+  assert.match(await button.getAttribute("aria-label"), /Translated/);
+
+  await page.evaluate(() => window.playerControls({
+    subtitleTranslationCompleted: false,
+    subtitleTranslationProgressPercent: 0,
+  }));
+
+  assert.equal(await progress.isVisible(), false);
+  assert.equal(await button.evaluate(el => el.classList.contains("translated")), false);
+  assert.equal(await button.getAttribute("aria-label"), "Subs");
+});
+
+test("subtitles panel shows translation controls, progress and language picker", async t => {
+  const page = await player(t);
+  await page.evaluate(state => window.playerControls(state), subtitlePanelState);
+  await page.click("#subtitlesButton");
+  await commands(page);
+
+  assert.equal(await page.locator("#subtitleModal").getAttribute("data-modal-state"), "open");
+  assert.equal(await page.locator("#subtitleTranslateLabel").textContent(), "Translate subtitles");
+  assert.equal(await page.locator("#subtitleTranslateToggle").textContent(), "On");
+  assert.equal(await page.locator("#subtitleTranslateToggle").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#subtitleTranslationLanguageLabel").textContent(), "Translation language");
+  assert.equal(await page.locator("#subtitleTranslationLanguageValue").textContent(), "Turkish");
+
+  const status = page.locator("#subtitleTranslationStatus");
+  assert.equal(await status.evaluate(el => el.hidden), false);
+  assert.equal(await page.locator("#subtitleTranslationStatusText").textContent(), "Translating...");
+  assert.equal(await page.locator("#subtitleTranslationStatusPercent").textContent(), "64%");
+  assert.equal(
+    await page.locator("#subtitleTranslationProgressBar").evaluate(el => el.style.width),
+    "64%",
+  );
+
+  await page.click("#subtitleTranslateToggle");
+  assert.deepEqual(await controlEvents(page), [
+    { type: "subtitleTranslateToggle", value: 0 },
+  ]);
+
+  await page.click("#subtitleTranslationLanguageButton");
+  const picker = page.locator("#subtitleTranslationLanguageModal");
+  assert.equal(await picker.getAttribute("data-modal-state"), "open");
+  assert.equal(await picker.evaluate(el => el.hidden), false);
+  const languageRows = page.locator("#subtitleTranslationLanguageList .translation-language-option");
+  assert.equal(await languageRows.count(), 2);
+  assert.equal(await languageRows.nth(0).getAttribute("data-language-code"), "tr");
+  assert.equal(await languageRows.nth(0).evaluate(el => el.classList.contains("selected")), true);
+  assert.equal(await languageRows.nth(1).getAttribute("data-language-code"), "de");
+  assert.equal(await languageRows.nth(1).textContent(), "German");
+
+  await languageRows.nth(1).click();
+  assert.deepEqual(await controlEvents(page), [
+    { type: "subtitleTranslationLanguage", value: 1 },
+  ]);
+  assert.equal(await picker.getAttribute("data-modal-state"), "closed");
+  assert.equal(await page.locator("#subtitleModal").getAttribute("data-modal-state"), "open");
+
+  await page.click("#subtitleTranslationLanguageButton");
+  assert.equal(await picker.getAttribute("data-modal-state"), "open");
+  await page.keyboard.press("Escape");
+  assert.equal(await picker.getAttribute("data-modal-state"), "closed");
+  assert.equal(await page.locator("#subtitleModal").getAttribute("data-modal-state"), "open");
+});
+
+test("translated category lists addon subtitles and selects them as translated", async t => {
+  const page = await player(t);
+  await page.evaluate(state => window.playerControls(state), subtitlePanelState);
+  await page.click("#subtitlesButton");
+  await commands(page);
+
+  const languageRows = page.locator("#subtitleTrackList .subtitle-language-row");
+  assert.equal(await languageRows.count(), 2);
+  const translatedRow = languageRows.nth(1);
+  assert.equal(await translatedRow.locator(".track-label").textContent(), "Translated (Turkish)");
+  assert.equal(await translatedRow.evaluate(el => el.classList.contains("selected")), true);
+
+  const options = page.locator("#addonSubtitleList .subtitle-option-row");
+  assert.equal(await options.count(), 1);
+  assert.equal(await options.nth(0).evaluate(el => el.classList.contains("translated-option")), true);
+  assert.equal(await options.nth(0).evaluate(el => el.classList.contains("selected")), true);
+  assert.equal(await options.nth(0).locator(".subtitle-option-title").textContent(), "English");
+
+  await options.nth(0).click();
+  assert.deepEqual(await controlEvents(page), [
+    { type: "selectTranslatedAddonSubtitle", value: 2 },
+  ]);
 });

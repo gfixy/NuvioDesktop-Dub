@@ -10,6 +10,7 @@ import com.nuvio.app.features.player.PlayerControlSeasonItem
 import com.nuvio.app.features.player.PlayerControlSourceItem
 import com.nuvio.app.features.player.PlayerControlSubtitleCueItem
 import com.nuvio.app.features.player.PlayerControlSubtitleLanguageItem
+import com.nuvio.app.features.player.PlayerControlSubtitleLanguageOptionItem
 import com.nuvio.app.features.player.PlayerControlSubtitleOptionItem
 import com.nuvio.app.features.player.AudioTrack
 import com.nuvio.app.features.player.ParentalWarning
@@ -17,6 +18,12 @@ import com.nuvio.app.features.player.PlayerControlsAction
 import com.nuvio.app.features.player.PlayerControlsState
 import com.nuvio.app.features.player.PlayerChapter
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+import com.nuvio.app.features.player.SubtitleTranslationState
+import com.nuvio.app.features.player.addonSubtitleTranslationSourceKey
+import com.nuvio.app.features.player.builtinSubtitleTranslationSourceKey
+import com.nuvio.app.features.player.isTranslatableSubtitleLanguage
+import com.nuvio.app.features.player.normalizeSubtitleTranslationLanguage
 import com.nuvio.app.features.player.MpvErrorLog
 import com.nuvio.app.features.player.PlayerEngineController
 import com.nuvio.app.features.player.PlayerMediaInfo
@@ -132,6 +139,8 @@ internal class NativePlayerController(
     private var pendingSubtitleDelayMs: Int? = null
     private var pendingAudioDelayMs: Int? = null
     private var activeExternalSubtitleUrl: String? = null
+    @Volatile
+    private var activeEmbeddedSubtitleKey: String? = null
     @Volatile
     private var subtitleTranslationToken: Long = 0L
     private var pendingSubtitleStyle: SubtitleStyleState? = null
@@ -537,6 +546,7 @@ internal class NativePlayerController(
 
     @Synchronized
     fun updateControls(state: PlayerControlsState) {
+        DesktopSubtitleTranslator.ensureLoaded()
         host.setControlsVisible(state.controlsVisible)
         val currentHandle = handle
         val current = currentHandle.takeIf { it != 0L } ?: run {
@@ -988,6 +998,8 @@ internal class NativePlayerController(
             }
         }
         if (!accepted) return
+        DesktopSubtitleTranslator.cancel()
+        SubtitleTranslationState.reset()
         host.onPeerReady = null
         disposePlayerHandle()
     }
@@ -1263,6 +1275,7 @@ internal class NativePlayerController(
 
     override fun selectSubtitleTrack(index: Int) {
         activeExternalSubtitleUrl = null
+        activeEmbeddedSubtitleKey = null
         cancelSubtitleTranslation()
         val current = handle.takeIf { it != 0L } ?: return
         if (index < 0) {
@@ -1278,11 +1291,15 @@ internal class NativePlayerController(
         log.d { "selectSubtitleTrack index=$index trackId=$trackId count=${tracks.size} handle=$current" }
         NativePlayerBridge.selectSubtitleTrack(current, trackId)
         applyPendingSubtitleSettings()
+        tracks.firstOrNull { it.index == index }?.let { track ->
+            scheduleTranslatedEmbeddedSubtitle(current, track)
+        }
     }
 
     override fun setSubtitleUri(url: String) {
         log.d { "setSubtitleUri ${url.toPlaybackLogKey()} handle=$handle" }
         activeExternalSubtitleUrl = url
+        activeEmbeddedSubtitleKey = null
         cancelSubtitleTranslation()
         val current = handle.takeIf { it != 0L } ?: return
         NativePlayerBridge.clearExternalSubtitles(current)
@@ -1293,43 +1310,169 @@ internal class NativePlayerController(
     private fun cancelSubtitleTranslation() {
         subtitleTranslationToken++
         DesktopSubtitleTranslator.cancel()
+        SubtitleTranslationState.reset()
     }
 
     private fun scheduleTranslatedSubtitle(playerHandle: Long, url: String) {
-        if (!PlayerSettingsRepository.uiState.value.autoTranslateSubtitlesEnabled) return
+        val settings = PlayerSettingsRepository.uiState.value
+        if (!settings.autoTranslateSubtitlesEnabled) {
+            SubtitleTranslationState.reset()
+            return
+        }
         val token = subtitleTranslationToken
+        val targetLanguage = normalizeSubtitleTranslationLanguage(settings.subtitleTranslationLanguage)
+            ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+        val sourceKey = addonSubtitleTranslationSourceKey(url)
         val headers = pendingSource?.requestedHeaders.orEmpty()
-        DesktopSubtitleTranslator.translateAsync(url, headers) { translatedPath ->
-            SwingUtilities.invokeLater {
-                val activeHandle = handle
-                if (activeHandle == 0L || activeHandle != playerHandle) return@invokeLater
-                if (releaseRequested || token != subtitleTranslationToken) return@invokeLater
-                if (activeExternalSubtitleUrl != url) return@invokeLater
-                runCatching {
-                    NativePlayerBridge.clearExternalSubtitles(activeHandle)
-                    NativePlayerBridge.addSubtitleUrl(activeHandle, translatedPath)
-                }.onFailure { error ->
-                    log.w(error) { "failed to show translated subtitle" }
+        SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
+        val savedPath = DesktopSubtitleTranslator.findSavedPath(sourceKey, targetLanguage)
+        if (savedPath != null) {
+            finishTranslationOnMain(
+                playerHandle = playerHandle,
+                token = token,
+                expectedAddonUrl = url,
+                expectedEmbeddedKey = null,
+                sourceKey = sourceKey,
+                targetLanguage = targetLanguage,
+                translatedPath = savedPath,
+            )
+            return
+        }
+        DesktopSubtitleTranslator.translateAddonAsync(
+            url = url,
+            headers = headers,
+            targetLanguage = targetLanguage,
+            onProgress = { progress ->
+                if (token == subtitleTranslationToken) {
+                    SubtitleTranslationState.onProgress(sourceKey, targetLanguage, progress)
                 }
-            }
+            },
+            onTranslated = { translatedPath ->
+                SwingUtilities.invokeLater {
+                    finishTranslationOnMain(
+                        playerHandle = playerHandle,
+                        token = token,
+                        expectedAddonUrl = url,
+                        expectedEmbeddedKey = null,
+                        sourceKey = sourceKey,
+                        targetLanguage = targetLanguage,
+                        translatedPath = translatedPath,
+                    )
+                }
+            },
+        )
+    }
+
+    private fun scheduleTranslatedEmbeddedSubtitle(playerHandle: Long, track: NativeMpvTrack) {
+        val settings = PlayerSettingsRepository.uiState.value
+        val targetLanguage = normalizeSubtitleTranslationLanguage(settings.subtitleTranslationLanguage)
+            ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+        if (!settings.autoTranslateSubtitlesEnabled) {
+            SubtitleTranslationState.reset()
+            return
+        }
+        if (!isTranslatableSubtitleLanguage(track.language, targetLanguage)) {
+            SubtitleTranslationState.reset()
+            return
+        }
+        val mediaUrl = pendingSource?.sourceUrl ?: return
+        val sourceKey = builtinSubtitleTranslationSourceKey(mediaUrl, track.id)
+        val token = subtitleTranslationToken
+        activeEmbeddedSubtitleKey = sourceKey
+        val headers = pendingSource?.requestedHeaders.orEmpty()
+        SubtitleTranslationState.onStarted(sourceKey, targetLanguage)
+        val savedPath = DesktopSubtitleTranslator.findSavedPath(sourceKey, targetLanguage)
+        if (savedPath != null) {
+            finishTranslationOnMain(
+                playerHandle = playerHandle,
+                token = token,
+                expectedAddonUrl = null,
+                expectedEmbeddedKey = sourceKey,
+                sourceKey = sourceKey,
+                targetLanguage = targetLanguage,
+                translatedPath = savedPath,
+            )
+            return
+        }
+        DesktopSubtitleTranslator.translateBuiltinAsync(
+            mediaUrl = mediaUrl,
+            headers = headers,
+            trackId = track.id,
+            language = track.language,
+            label = track.label,
+            targetLanguage = targetLanguage,
+            onProgress = { progress ->
+                if (token == subtitleTranslationToken) {
+                    SubtitleTranslationState.onProgress(sourceKey, targetLanguage, progress)
+                }
+            },
+            onTranslated = { translatedPath ->
+                SwingUtilities.invokeLater {
+                    finishTranslationOnMain(
+                        playerHandle = playerHandle,
+                        token = token,
+                        expectedAddonUrl = null,
+                        expectedEmbeddedKey = sourceKey,
+                        sourceKey = sourceKey,
+                        targetLanguage = targetLanguage,
+                        translatedPath = translatedPath,
+                    )
+                }
+            },
+        )
+    }
+
+    private fun finishTranslationOnMain(
+        playerHandle: Long,
+        token: Long,
+        expectedAddonUrl: String?,
+        expectedEmbeddedKey: String?,
+        sourceKey: String,
+        targetLanguage: String,
+        translatedPath: String?,
+    ) {
+        if (token != subtitleTranslationToken) return
+        if (expectedAddonUrl != null && activeExternalSubtitleUrl != expectedAddonUrl) return
+        if (expectedEmbeddedKey != null && activeEmbeddedSubtitleKey != expectedEmbeddedKey) return
+        val activeHandle = handle
+        if (activeHandle == 0L || activeHandle != playerHandle || releaseRequested) {
+            SubtitleTranslationState.reset()
+            return
+        }
+        if (translatedPath == null) {
+            SubtitleTranslationState.onFailed(sourceKey, targetLanguage)
+            return
+        }
+        runCatching {
+            NativePlayerBridge.clearExternalSubtitles(activeHandle)
+            NativePlayerBridge.addSubtitleUrl(activeHandle, translatedPath)
+        }.onSuccess {
+            SubtitleTranslationState.onCompleted(sourceKey, targetLanguage)
+            lastSentControlsStructureKey = null
+            updateControls(controlsState)
+        }.onFailure { error ->
+            log.w(error) { "failed to show translated subtitle" }
+            SubtitleTranslationState.onFailed(sourceKey, targetLanguage)
         }
     }
 
     override fun clearExternalSubtitle() {
         log.d { "clearExternalSubtitle handle=$handle" }
         activeExternalSubtitleUrl = null
+        activeEmbeddedSubtitleKey = null
         cancelSubtitleTranslation()
         handle.takeIf { it != 0L }?.let(NativePlayerBridge::clearExternalSubtitles)
     }
 
     override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
         activeExternalSubtitleUrl = null
+        activeEmbeddedSubtitleKey = null
         cancelSubtitleTranslation()
         val current = handle.takeIf { it != 0L } ?: return
+        val tracks = decodeTracks { NativePlayerBridge.subtitleTracksJson(it) }
         val trackId = if (trackIndex < 0) {
             -1
         } else {
-            val tracks = decodeTracks { NativePlayerBridge.subtitleTracksJson(it) }
             resolveTrackId(trackIndex, tracks) ?: run {
                 log.w { "clearExternalSubtitleAndSelect missing track index=$trackIndex count=${tracks.size} handle=$current" }
                 return
@@ -1338,6 +1481,9 @@ internal class NativePlayerController(
         log.d { "clearExternalSubtitleAndSelect trackIndex=$trackIndex trackId=$trackId handle=$current" }
         NativePlayerBridge.clearExternalSubtitlesAndSelect(current, trackId)
         applyPendingSubtitleSettings()
+        tracks.firstOrNull { it.index == trackIndex }?.let { track ->
+            scheduleTranslatedEmbeddedSubtitle(current, track)
+        }
     }
 
     override fun setSubtitleVisible(visible: Boolean) {
@@ -2050,6 +2196,26 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         append(',')
         appendJsonField("autoTranslateSubtitlesEnabled", autoTranslateSubtitlesEnabled)
         append(',')
+        appendJsonField("subtitleTranslationLanguageCode", subtitleTranslationLanguageCode)
+        append(',')
+        appendJsonField("subtitleTranslationLanguageLabel", subtitleTranslationLanguageLabel)
+        append(',')
+        appendJsonField("subtitleTranslationLanguageTitle", subtitleTranslationLanguageTitle)
+        append(',')
+        appendJsonArrayField("subtitleTranslationLanguageOptions", subtitleTranslationLanguageOptions) {
+            appendSubtitleLanguageOptionItemJson(it)
+        }
+        append(',')
+        appendJsonField("subtitleTranslationActive", subtitleTranslationActive)
+        append(',')
+        appendJsonField("subtitleTranslationProgressPercent", subtitleTranslationProgressPercent)
+        append(',')
+        appendJsonField("subtitleTranslationCompleted", subtitleTranslationCompleted)
+        append(',')
+        appendJsonField("subtitleTranslatingLabel", subtitleTranslatingLabel)
+        append(',')
+        appendJsonField("subtitleTranslatedCategoryLabel", subtitleTranslatedCategoryLabel)
+        append(',')
         appendJsonField("streamInfoLabel", streamInfoLabel)
         append(',')
         appendJsonArrayField("streamInfoSections", streamInfoSections) { section ->
@@ -2277,6 +2443,18 @@ private fun StringBuilder.appendSubtitleOptionItemJson(item: PlayerControlSubtit
     appendJsonField("isSelected", item.isSelected)
     append(',')
     appendJsonField("isAutoSynced", item.isAutoSynced)
+    append(',')
+    appendJsonField("fromTranslatedCategory", item.fromTranslatedCategory)
+    append('}')
+}
+
+private fun StringBuilder.appendSubtitleLanguageOptionItemJson(item: PlayerControlSubtitleLanguageOptionItem) {
+    append('{')
+    appendJsonField("code", item.code)
+    append(',')
+    appendJsonField("label", item.label)
+    append(',')
+    appendJsonField("isSelected", item.isSelected)
     append('}')
 }
 

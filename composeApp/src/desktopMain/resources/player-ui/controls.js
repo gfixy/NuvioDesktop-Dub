@@ -37,6 +37,8 @@ const providerName = document.getElementById("providerName");
 const playerBadges = document.getElementById("playerBadges");
 const resizeLabel = document.getElementById("resizeLabel");
 const speedLabel = document.getElementById("speedLabel");
+const subtitlesProgress = document.getElementById("subtitlesProgress");
+const subtitlesButton = document.getElementById("subtitlesButton");
 const subtitlesLabel = document.getElementById("subtitlesLabel");
 const audioLabel = document.getElementById("audioLabel");
 const sourcesLabel = document.getElementById("sourcesLabel");
@@ -109,6 +111,13 @@ const subtitleStyleRailTitle = document.getElementById("subtitleStyleRailTitle")
 const addonSubtitleList = document.getElementById("addonSubtitleList");
 const subtitleTranslateLabel = document.getElementById("subtitleTranslateLabel");
 const subtitleTranslateToggle = document.getElementById("subtitleTranslateToggle");
+const subtitleTranslationLanguageLabel = document.getElementById("subtitleTranslationLanguageLabel");
+const subtitleTranslationLanguageButton = document.getElementById("subtitleTranslationLanguageButton");
+const subtitleTranslationLanguageValue = document.getElementById("subtitleTranslationLanguageValue");
+const subtitleTranslationStatus = document.getElementById("subtitleTranslationStatus");
+const subtitleTranslationStatusText = document.getElementById("subtitleTranslationStatusText");
+const subtitleTranslationStatusPercent = document.getElementById("subtitleTranslationStatusPercent");
+const subtitleTranslationProgressBar = document.getElementById("subtitleTranslationProgressBar");
 const subtitleStylePanel = document.getElementById("subtitleStylePanel");
 const customSubtitleStyleSection = document.getElementById("customSubtitleStyleSection");
 const customSubtitleStyleLabel = document.getElementById("customSubtitleStyleLabel");
@@ -139,6 +148,10 @@ const subtitleFontHint = document.getElementById("subtitleFontHint");
 const subtitleFontError = document.getElementById("subtitleFontError");
 const subtitleFontImport = document.getElementById("subtitleFontImport");
 const subtitleFontDone = document.getElementById("subtitleFontDone");
+const subtitleTranslationLanguageModal = document.getElementById("subtitleTranslationLanguageModal");
+const subtitleTranslationLanguageModalTitle = document.getElementById("subtitleTranslationLanguageModalTitle");
+const subtitleTranslationLanguageList = document.getElementById("subtitleTranslationLanguageList");
+const subtitleTranslationLanguageClose = document.getElementById("subtitleTranslationLanguageClose");
 const backgroundColorLabel = document.getElementById("backgroundColorLabel");
 const backgroundColorSwatches = document.getElementById("backgroundColorSwatches");
 const backgroundOpacityLabel = document.getElementById("backgroundOpacityLabel");
@@ -149,6 +162,7 @@ const outlineColorSection = document.getElementById("outlineColorSection");
 const shadowOpacitySection = document.getElementById("shadowOpacitySection");
 const shadowSizeSection = document.getElementById("shadowSizeSection");
 let fontPickerOpen = false;
+let translationLanguagePickerOpen = false;
 const shadowLabel = document.getElementById("shadowLabel");
 const shadowToggle = document.getElementById("shadowToggle");
 const shadowOpacityLabel = document.getElementById("shadowOpacityLabel");
@@ -311,6 +325,17 @@ let state = {
   resetDefaultsLabel: "Reset Defaults",
   onLabel: "On",
   offLabel: "Off",
+  subtitleTranslateLabel: "Translate subtitles",
+  autoTranslateSubtitlesEnabled: true,
+  subtitleTranslationLanguageCode: "tr",
+  subtitleTranslationLanguageLabel: "Turkish",
+  subtitleTranslationLanguageTitle: "Translation language",
+  subtitleTranslationLanguageOptions: [],
+  subtitleTranslationActive: false,
+  subtitleTranslationProgressPercent: 0,
+  subtitleTranslationCompleted: false,
+  subtitleTranslatingLabel: "Translating...",
+  subtitleTranslatedCategoryLabel: "Translated",
   themeAccentColor: "#2f6fed",
   themeAccentGradientColors: [],
   themeAccentStrongColor: "#3c7bff",
@@ -1127,6 +1152,7 @@ const closePlayerModal = (notifyDismiss = false, animated = true) => {
   activeModal = "";
   clearPendingCustomSubtitleStyling();
   if (fontPickerOpen) setFontPickerOpen(false);
+  if (translationLanguagePickerOpen) setTranslationLanguagePickerOpen(false);
   modalElements.forEach(modal => {
     setModalVisibility(modal, false, animated);
   });
@@ -1146,6 +1172,7 @@ const openPlayerModal = modal => {
   }
   if (activeModal === "party" && modal !== "party") onPartyModalClosed();
   if (modal === "party" && activeModal !== "party") onPartyModalOpened();
+  if (translationLanguagePickerOpen) setTranslationLanguagePickerOpen(false);
   activeModal = modal;
   if (modal === "submitIntro") {
     const contentKey = state.submitIntroContentKey || "";
@@ -1366,6 +1393,8 @@ const subtitleSelectionOptions = () => normalizeItems(state.subtitleOptionItems)
   formatBadge: String(item.formatBadge || ""),
   selected: Boolean(item.isSelected),
   autoSynced: Boolean(item.isAutoSynced),
+  fromTranslatedCategory: Boolean(item.fromTranslatedCategory) ||
+    String(item.languageKey || "") === "__translated__",
   index: Number(item.index) || 0,
 }));
 
@@ -1428,13 +1457,16 @@ const appendSubtitleOptionRow = option => {
   const selected = option.id === pendingSubtitleOptionId || (!pendingSubtitleOptionId && option.selected);
   const row = document.createElement("button");
   row.type = "button";
-  row.className = `track-row subtitle-option-row${selected ? " selected" : ""}`;
+  row.className = `track-row subtitle-option-row${selected ? " selected" : ""}${option.fromTranslatedCategory ? " translated-option" : ""}`;
   row.addEventListener("click", event => {
     event.stopPropagation();
     pendingSubtitleOptionId = option.id;
     clearPendingCustomSubtitleStyling();
     showHiddenSubtitles();
-    if (option.kind === "builtIn") send("selectBuiltInSubtitleTrack", option.index);
+    if (option.kind === "builtIn") {
+      if (option.fromTranslatedCategory) send("selectTranslatedBuiltInSubtitle", option.index);
+      else send("selectBuiltInSubtitleTrack", option.index);
+    } else if (option.fromTranslatedCategory) send("selectTranslatedAddonSubtitle", option.index);
     else send("selectAddonSubtitle", option.index);
     renderSubtitleModal();
   });
@@ -1747,7 +1779,7 @@ const renderSubtitleSyncStatus = () => {
 };
 
 const renderSubtitleTranslateToggle = () => {
-  subtitleTranslateLabel.textContent = state.subtitleTranslateLabel || "Translate to Turkish";
+  subtitleTranslateLabel.textContent = state.subtitleTranslateLabel || "Translate subtitles";
   const enabled = state.autoTranslateSubtitlesEnabled === true;
   subtitleTranslateToggle.textContent = enabled
     ? (state.onLabel || "On")
@@ -1755,6 +1787,70 @@ const renderSubtitleTranslateToggle = () => {
   subtitleTranslateToggle.classList.toggle("primary", enabled);
   subtitleTranslateToggle.setAttribute("aria-pressed", enabled ? "true" : "false");
   subtitleTranslateToggle.disabled = !state.hasSelectedAddonSubtitle;
+
+  const translationLanguageTitle = state.subtitleTranslationLanguageTitle || "Translation language";
+  const translationLanguageLabel = state.subtitleTranslationLanguageLabel || "Turkish";
+  subtitleTranslationLanguageLabel.textContent = translationLanguageTitle;
+  subtitleTranslationLanguageValue.textContent = translationLanguageLabel;
+  subtitleTranslationLanguageButton.setAttribute(
+    "aria-label",
+    `${translationLanguageTitle}: ${translationLanguageLabel}`,
+  );
+  subtitleTranslationLanguageButton.setAttribute("title", translationLanguageLabel);
+
+  const translating = Boolean(state.subtitleTranslationActive);
+  const completed = !translating && Boolean(state.subtitleTranslationCompleted);
+  const progressPercent = Math.max(
+    0,
+    Math.min(100, Math.round(Number(state.subtitleTranslationProgressPercent) || 0)),
+  );
+  subtitleTranslationStatus.hidden = !(translating || completed);
+  subtitleTranslationStatus.classList.toggle("active", translating);
+  subtitleTranslationStatus.classList.toggle("completed", completed);
+  if (translating || completed) {
+    subtitleTranslationStatusText.textContent = translating
+      ? (state.subtitleTranslatingLabel || "Translating...")
+      : `✓ ${state.subtitleTranslatedCategoryLabel || "Translated"}`;
+    subtitleTranslationStatusPercent.textContent = translating ? `${progressPercent}%` : "100%";
+    subtitleTranslationProgressBar.style.width = `${translating ? progressPercent : 100}%`;
+  } else {
+    subtitleTranslationStatusText.textContent = "";
+    subtitleTranslationStatusPercent.textContent = "";
+    subtitleTranslationProgressBar.style.width = "0%";
+  }
+  if (translationLanguagePickerOpen) renderSubtitleTranslationLanguagePicker();
+};
+
+const renderSubtitleTranslationLanguagePicker = () => {
+  subtitleTranslationLanguageModalTitle.textContent = state.subtitleTranslationLanguageTitle || "Translation language";
+  subtitleTranslationLanguageClose.textContent = state.doneLabel || "Done";
+  subtitleTranslationLanguageList.textContent = "";
+  const selectedCode = String(state.subtitleTranslationLanguageCode || "");
+  normalizeItems(state.subtitleTranslationLanguageOptions).forEach((option, index) => {
+    const code = String(option.code || "");
+    const row = document.createElement("button");
+    row.type = "button";
+    const selected = Boolean(option.isSelected) || code === selectedCode;
+    row.className = `track-row translation-language-option${selected ? " selected" : ""}`;
+    row.dataset.languageCode = code;
+    row.addEventListener("click", event => {
+      event.stopPropagation();
+      send("subtitleTranslationLanguage", index);
+      setTranslationLanguagePickerOpen(false);
+    });
+    const label = document.createElement("span");
+    label.className = "track-label";
+    label.textContent = String(option.label || code);
+    row.appendChild(label);
+    if (selected) row.appendChild(buildCheckIcon());
+    subtitleTranslationLanguageList.appendChild(row);
+  });
+};
+
+const setTranslationLanguagePickerOpen = open => {
+  translationLanguagePickerOpen = Boolean(open);
+  if (open) renderSubtitleTranslationLanguagePicker();
+  setModalVisibility(subtitleTranslationLanguageModal, translationLanguagePickerOpen);
 };
 
 const renderSubtitleModal = () => {
@@ -2917,7 +3013,30 @@ const renderChrome = () => {
   renderPlayerBadges();
   setTextContent(resizeLabel, state.resizeModeLabel || "Fit");
   setTextContent(speedLabel, state.playbackSpeedLabel || "1x");
-  setTextContent(subtitlesLabel, state.subtitlesLabel || "Subs");
+  const baseSubtitlesLabel = state.subtitlesLabel || "Subs";
+  const subtitlesTranslating = Boolean(state.subtitleTranslationActive);
+  const subtitlesTranslated = !subtitlesTranslating && Boolean(state.subtitleTranslationCompleted);
+  const subtitlesTranslationPercent = Math.max(
+    0,
+    Math.min(100, Math.round(Number(state.subtitleTranslationProgressPercent) || 0)),
+  );
+  setTextContent(subtitlesLabel, baseSubtitlesLabel);
+  if (subtitlesProgress) {
+    subtitlesProgress.hidden = !(subtitlesTranslating || subtitlesTranslated);
+    subtitlesProgress.textContent = subtitlesTranslating
+      ? `${subtitlesTranslationPercent}%`
+      : (subtitlesTranslated ? "✓" : "");
+    subtitlesProgress.classList.toggle("translating", subtitlesTranslating);
+    subtitlesProgress.classList.toggle("completed", subtitlesTranslated);
+  }
+  if (subtitlesButton) {
+    subtitlesButton.classList.toggle("translating", subtitlesTranslating);
+    subtitlesButton.classList.toggle("translated", subtitlesTranslated);
+    subtitlesButton.setAttribute("aria-busy", subtitlesTranslating ? "true" : "false");
+  }
+  const subtitlesActionLabel = subtitlesTranslating
+    ? `${baseSubtitlesLabel} — ${state.subtitleTranslatingLabel || "Translating..."} ${subtitlesTranslationPercent}%`
+    : (subtitlesTranslated ? `${baseSubtitlesLabel} — ${state.subtitleTranslatedCategoryLabel || "Translated"}` : baseSubtitlesLabel);
   setTextContent(audioLabel, state.audioLabel || "Audio");
   setTextContent(sourcesLabel, state.sourcesLabel || "Sources");
   setTextContent(episodesLabel, state.episodesLabel || "Episodes");
@@ -2925,7 +3044,7 @@ const renderChrome = () => {
   setAttr(timeLabel, "title", timeLabelAria);
   setActionButtonLabel("resize", state.resizeModeLabel || "Fit");
   setActionButtonLabel("speed", state.playbackSpeedLabel || "1x");
-  setActionButtonLabel("subtitles", state.subtitlesLabel || "Subs");
+  setActionButtonLabel("subtitles", subtitlesActionLabel);
   setActionButtonLabel("audio", state.audioLabel || "Audio");
   setActionButtonLabel("sources", state.sourcesLabel || "Sources");
   setActionButtonLabel("episodes", state.episodesLabel || "Episodes");
@@ -3541,6 +3660,18 @@ subtitleStyleReset.addEventListener("click", event => {
 subtitleTranslateToggle.addEventListener("click", event => {
   event.stopPropagation();
   send("subtitleTranslateToggle", 0);
+});
+subtitleTranslationLanguageButton.addEventListener("click", event => {
+  event.stopPropagation();
+  setTranslationLanguagePickerOpen(true);
+});
+subtitleTranslationLanguageClose.addEventListener("click", event => {
+  event.stopPropagation();
+  setTranslationLanguagePickerOpen(false);
+});
+subtitleTranslationLanguageModal.addEventListener("click", event => {
+  event.stopPropagation();
+  if (event.target === subtitleTranslationLanguageModal) setTranslationLanguagePickerOpen(false);
 });
 
 sourceReloadButton.addEventListener("click", event => {
@@ -4314,6 +4445,13 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && isPartyConfirmOpen()) {
     event.preventDefault();
     closePartyConfirm();
+    return;
+  }
+  if (event.key === "Escape" && translationLanguagePickerOpen) {
+    clearSpaceHoldTimerAndStopSpeedBoost();
+    event.preventDefault();
+    setTranslationLanguagePickerOpen(false);
+    focusShortcutRoot();
     return;
   }
   if (event.key === "Escape" && activeModal) {

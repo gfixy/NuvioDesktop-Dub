@@ -287,7 +287,7 @@
             </button>
             <button class="action" data-command="resize"><svg><use href="#icon-aspect"></use></svg><span id="resizeLabel">Fit</span></button>
             <button class="action" data-command="speed"><svg><use href="#icon-speed"></use></svg><span id="speedLabel">1x</span></button>
-            <button class="action" data-command="subtitles"><svg><use href="#icon-subs"></use></svg><span id="subtitlesLabel">Subs</span></button>
+            <button class="action" id="subtitlesButton" data-command="subtitles"><svg><use href="#icon-subs"></use></svg><span id="subtitlesLabel">Subs</span><span class="action-progress" id="subtitlesProgress" hidden></span></button>
             <button class="action" data-command="audio"><svg><use href="#icon-audio"></use></svg><span id="audioLabel">Audio</span></button>
             <button class="action optional" id="sourcesButton" data-command="sources"><svg><use href="#icon-source"></use></svg><span id="sourcesLabel">Sources</span></button>
             <button class="action optional" id="episodesButton" data-command="episodes"><svg><use href="#icon-episodes"></use></svg><span id="episodesLabel">Episodes</span></button>
@@ -341,8 +341,19 @@
             <section class="subtitle-rail subtitle-options-rail">
               <div class="subtitle-rail-title" id="subtitleOptionsRailTitle">Subtitles</div>
               <div class="subtitle-translate-row" id="subtitleTranslateRow">
-                <span class="subtitle-translate-label" id="subtitleTranslateLabel">Translate to Turkish</span>
+                <span class="subtitle-translate-label" id="subtitleTranslateLabel">Translate subtitles</span>
                 <button class="panel-button" id="subtitleTranslateToggle" type="button">Off</button>
+              </div>
+              <div class="subtitle-translate-row subtitle-translation-language-row" id="subtitleTranslationLanguageRow">
+                <span class="subtitle-translate-label" id="subtitleTranslationLanguageLabel">Translation language</span>
+                <button class="panel-button subtitle-translation-language-button" id="subtitleTranslationLanguageButton" type="button" aria-haspopup="dialog"><span id="subtitleTranslationLanguageValue">Turkish</span><span class="font-row-chevron" aria-hidden="true">›</span></button>
+              </div>
+              <div class="subtitle-translation-status" id="subtitleTranslationStatus" hidden>
+                <div class="subtitle-translation-status-row">
+                  <span class="subtitle-translation-status-text" id="subtitleTranslationStatusText"></span>
+                  <span class="subtitle-translation-status-percent" id="subtitleTranslationStatusPercent"></span>
+                </div>
+                <div class="subtitle-translation-progress"><span id="subtitleTranslationProgressBar"></span></div>
               </div>
               <div class="track-list" id="addonSubtitleList"></div>
             </section>
@@ -490,6 +501,17 @@
           <div class="panel-actions">
             <button class="panel-button" id="subtitleFontImport" type="button">Import font</button>
             <button class="panel-button primary" id="subtitleFontDone" type="button">Done</button>
+          </div>
+        </div>
+      </section>
+      <section class="modal-layer" id="subtitleTranslationLanguageModal" aria-label="Translation language" hidden>
+        <div class="track-panel font-picker-panel translation-language-picker-panel">
+          <div class="track-header-row">
+            <div class="track-title" id="subtitleTranslationLanguageModalTitle">Translation language</div>
+          </div>
+          <div class="track-list" id="subtitleTranslationLanguageList"></div>
+          <div class="panel-actions">
+            <button class="panel-button primary" id="subtitleTranslationLanguageClose" type="button">Done</button>
           </div>
         </div>
       </section>

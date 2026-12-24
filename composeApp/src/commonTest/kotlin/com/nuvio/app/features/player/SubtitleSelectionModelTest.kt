@@ -2,7 +2,10 @@ package com.nuvio.app.features.player
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SubtitleSelectionModelTest {
 
@@ -190,6 +193,67 @@ class SubtitleSelectionModelTest {
                 isLoadingAddonSubtitles = false,
             ),
         )
+    }
+
+    @Test
+    fun translationCategoryIncludesOnlyAddonsThatStillNeedTranslation() {
+        val english = addonSubtitle(id = "en", language = "en")
+        val german = addonSubtitle(id = "de", language = "de")
+        val turkish = addonSubtitle(id = "tr", language = "tr")
+        val unknown = addonSubtitle(id = "und", language = "und")
+        val missingLanguage = addonSubtitle(id = "none", language = "")
+        val duplicateEnglish = english.copy()
+
+        assertTrue(isTranslatableAddonSubtitleForLanguage(english, "tr"))
+        assertFalse(isTranslatableAddonSubtitleForLanguage(turkish, "tr"))
+        assertFalse(isTranslatableAddonSubtitleForLanguage(english, "none"))
+        assertTrue(isTranslatableAddonSubtitleForLanguage(unknown, "tr"))
+        assertTrue(isTranslatableAddonSubtitleForLanguage(missingLanguage, "tr"))
+
+        val sourceUrl = "https://example.com/episode-1.mkv"
+        val englishKey = addonSubtitleTranslationSourceKey(english.url)
+        val germanKey = addonSubtitleTranslationSourceKey(german.url)
+        val englishTrack = subtitleTrack(index = 3, language = "en")
+        val turkishTrack = subtitleTrack(index = 4, language = "tr")
+        val builtinKey = builtinSubtitleTranslationSourceKey(sourceUrl, englishTrack.id)
+        val saved = listOf(
+            SavedSubtitleTranslation(sourceKey = englishKey, targetLanguage = "tr"),
+            SavedSubtitleTranslation(sourceKey = builtinKey, targetLanguage = "tr"),
+            SavedSubtitleTranslation(sourceKey = addonSubtitleTranslationSourceKey(turkish.url), targetLanguage = "tr"),
+        )
+        val options = buildTranslatedSubtitleSelectionOptions(
+            addonSubtitles = listOf(english, german, turkish, unknown, missingLanguage, duplicateEnglish),
+            subtitleTracks = listOf(englishTrack, turkishTrack),
+            savedTranslations = saved,
+            targetLanguage = "tr",
+            sourceUrl = sourceUrl,
+            activeSourceKey = germanKey,
+        )
+        assertEquals(
+            listOf("en", "de"),
+            options.filterIsInstance<SubtitleSelectionOption.Addon>().map { it.subtitle.id },
+        )
+        assertEquals(
+            listOf(englishTrack),
+            options.filterIsInstance<SubtitleSelectionOption.BuiltIn>().map { it.track },
+        )
+        assertEquals(
+            SubtitleLanguageItem(SubtitleTranslatedLanguageKey, options.size),
+            translatedSubtitleLanguageItem(options.size),
+        )
+        assertTrue(
+            buildTranslatedSubtitleSelectionOptions(emptyList(), emptyList(), emptyList(), "tr", sourceUrl).isEmpty(),
+        )
+        assertTrue(
+            buildTranslatedSubtitleSelectionOptions(
+                addonSubtitles = emptyList(),
+                subtitleTracks = emptyList(),
+                savedTranslations = saved,
+                targetLanguage = "none",
+                sourceUrl = sourceUrl,
+            ).isEmpty(),
+        )
+        assertNull(translatedSubtitleLanguageItem(0))
     }
 
     private fun subtitleTrack(

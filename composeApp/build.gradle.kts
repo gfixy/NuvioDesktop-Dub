@@ -800,6 +800,7 @@ val windowsPlayerBridgeJavaHome = providers.systemProperty("java.home").get()
 val missingWindowsPlayerBridgeInputs = listOfNotNull(
     "WebView2.h".takeUnless { windowsWebView2IncludeDir.resolve("WebView2.h").exists() },
     "WebView2Loader.dll.lib".takeUnless { windowsWebView2LoaderLib.exists() },
+    "WebView2Loader.dll".takeUnless { windowsWebView2LoaderDll.exists() },
 )
 val missingWindowsPlayerBridgeMessage = """
     Windows desktop player bridge inputs are missing: ${missingWindowsPlayerBridgeInputs.joinToString()}.
@@ -914,9 +915,14 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge") 
 val prepareWindowsPlayerRuntime = tasks.register<Sync>("prepareWindowsPlayerRuntime") {
     enabled = isWindowsHost
     into(windowsPlayerRuntimeOutput)
-    if (windowsWebView2LoaderDll.exists()) {
-        from(windowsWebView2LoaderDll)
+    doFirst {
+        require(windowsWebView2LoaderDll.isFile) {
+            "Windows WebView2 loader is missing: ${windowsWebView2LoaderDll.absolutePath}. " +
+                "Install the Microsoft.Web.WebView2 NuGet package or pass " +
+                "-Pnuvio.webview2.dir=C:/path/to/microsoft.web.webview2/<version>."
+        }
     }
+    from(windowsWebView2LoaderDll)
     windowsCppRuntimeDlls.forEach { dllFile ->
         from(dllFile)
     }

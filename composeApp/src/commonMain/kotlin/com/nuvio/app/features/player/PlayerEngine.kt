@@ -345,8 +345,17 @@ data class PlayerControlsState(
     val subtitleSyncState: String = "",
     val subtitleSyncStateLabel: String = "",
     val subtitleSyncStatusTitle: String = "Auto sync status",
-    val subtitleTranslateLabel: String = "Translate to Turkish",
+    val subtitleTranslateLabel: String = "Translate subtitles",
     val autoTranslateSubtitlesEnabled: Boolean = true,
+    val subtitleTranslationLanguageCode: String = "tr",
+    val subtitleTranslationLanguageLabel: String = "Turkish",
+    val subtitleTranslationLanguageTitle: String = "Translation language",
+    val subtitleTranslationLanguageOptions: List<PlayerControlSubtitleLanguageOptionItem> = emptyList(),
+    val subtitleTranslationActive: Boolean = false,
+    val subtitleTranslationProgressPercent: Int = 0,
+    val subtitleTranslationCompleted: Boolean = false,
+    val subtitleTranslatingLabel: String = "Translating...",
+    val subtitleTranslatedCategoryLabel: String = "Translated",
     val streamInfoLabel: String = "Stream info",
     val streamInfoSections: List<PlayerControlInfoSection> = emptyList(),
 )
@@ -421,6 +430,12 @@ data class PlayerControlSubtitleLanguageItem(
     val isSelected: Boolean = false,
 )
 
+data class PlayerControlSubtitleLanguageOptionItem(
+    val code: String = "",
+    val label: String = "",
+    val isSelected: Boolean = false,
+)
+
 data class PlayerControlSubtitleOptionItem(
     val id: String = "",
     val languageKey: String = "",
@@ -432,6 +447,7 @@ data class PlayerControlSubtitleOptionItem(
     val formatBadge: String = "",
     val isSelected: Boolean = false,
     val isAutoSynced: Boolean = false,
+    val fromTranslatedCategory: Boolean = false,
 )
 
 data class PlayerControlSubtitleCueItem(

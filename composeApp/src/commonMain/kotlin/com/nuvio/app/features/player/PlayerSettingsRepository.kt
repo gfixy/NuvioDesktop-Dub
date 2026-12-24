@@ -70,6 +70,7 @@ data class PlayerSettingsUiState(
     val rememberAudioDelayPerDevice: Boolean = true,
     val audioSourceAutoSyncEnabled: Boolean = true,
     val autoTranslateSubtitlesEnabled: Boolean = true,
+    val subtitleTranslationLanguage: String = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE,
     val persistAudioAmplification: Boolean = false,
     val audioAmplificationDb: Int = 0,
     val downmixEnabled: Boolean = false,
@@ -198,6 +199,7 @@ object PlayerSettingsRepository {
     private var rememberAudioDelayPerDevice = true
     private var audioSourceAutoSyncEnabled = true
     private var autoTranslateSubtitlesEnabled = true
+    private var subtitleTranslationLanguage = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
     private var persistAudioAmplification = false
     private var audioAmplificationDb = 0
     private var downmixEnabled = false
@@ -310,6 +312,7 @@ object PlayerSettingsRepository {
         rememberAudioDelayPerDevice = true
         audioSourceAutoSyncEnabled = true
         autoTranslateSubtitlesEnabled = true
+        subtitleTranslationLanguage = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
         persistAudioAmplification = false
         audioAmplificationDb = 0
         downmixEnabled = false
@@ -475,6 +478,9 @@ object PlayerSettingsRepository {
         rememberAudioDelayPerDevice = PlayerSettingsStorage.loadRememberAudioDelayPerDevice() ?: true
         audioSourceAutoSyncEnabled = PlayerSettingsStorage.loadAudioSourceAutoSyncEnabled() ?: true
         autoTranslateSubtitlesEnabled = PlayerSettingsStorage.loadAutoTranslateSubtitlesEnabled() ?: true
+        subtitleTranslationLanguage =
+            normalizeSubtitleTranslationLanguage(PlayerSettingsStorage.loadSubtitleTranslationLanguage())
+                ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
         persistAudioAmplification = PlayerSettingsStorage.loadPersistAudioAmplification() ?: false
         audioAmplificationDb = (PlayerSettingsStorage.loadAudioAmplificationDb() ?: 0)
             .coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
@@ -942,6 +948,15 @@ object PlayerSettingsRepository {
         autoTranslateSubtitlesEnabled = enabled
         publish()
         PlayerSettingsStorage.saveAutoTranslateSubtitlesEnabled(enabled)
+    }
+
+    fun setSubtitleTranslationLanguage(language: String) {
+        ensureLoaded()
+        val normalized = normalizeSubtitleTranslationLanguage(language) ?: return
+        if (subtitleTranslationLanguage == normalized) return
+        subtitleTranslationLanguage = normalized
+        publish()
+        PlayerSettingsStorage.saveSubtitleTranslationLanguage(normalized)
     }
 
     fun setPersistAudioAmplification(enabled: Boolean) {
@@ -1585,6 +1600,7 @@ object PlayerSettingsRepository {
             rememberAudioDelayPerDevice = rememberAudioDelayPerDevice,
             audioSourceAutoSyncEnabled = audioSourceAutoSyncEnabled,
             autoTranslateSubtitlesEnabled = autoTranslateSubtitlesEnabled,
+            subtitleTranslationLanguage = subtitleTranslationLanguage,
             persistAudioAmplification = persistAudioAmplification,
             audioAmplificationDb = audioAmplificationDb,
             downmixEnabled = downmixEnabled,

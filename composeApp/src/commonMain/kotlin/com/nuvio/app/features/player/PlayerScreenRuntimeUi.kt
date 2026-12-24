@@ -320,6 +320,18 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             title = chapter.title ?: stringResource(Res.string.compose_player_chapter_number, index + 1),
         )
     }
+    val subtitleTranslationStatus by SubtitleTranslationState.status.collectAsState()
+    val subtitleTranslationLanguage = normalizeSubtitleTranslationLanguage(
+        playerSettingsUiState.subtitleTranslationLanguage,
+    ) ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    val subtitleTranslationLanguageLabel = languageLabelForCode(subtitleTranslationLanguage)
+    val subtitleTranslationLanguageOptions = AvailableLanguageOptions.map { option ->
+        PlayerControlSubtitleLanguageOptionItem(
+            code = option.code,
+            label = stringResource(option.labelRes),
+            isSelected = normalizeSubtitleTranslationLanguage(option.code) == subtitleTranslationLanguage,
+        )
+    }
     val playerControlsState = PlayerControlsState(
         chapters = controlChapters,
         chapterTitleEnabled = playerSettingsUiState.chapterTitleEnabled,
@@ -534,6 +546,18 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         subtitleAutoSyncErrorMessage = subtitleAutoSyncState.errorMessage.orEmpty(),
         subtitleTranslateLabel = stringResource(Res.string.settings_playback_subtitle_auto_translate),
         autoTranslateSubtitlesEnabled = playerSettingsUiState.autoTranslateSubtitlesEnabled,
+        subtitleTranslationLanguageCode = subtitleTranslationLanguage,
+        subtitleTranslationLanguageLabel = subtitleTranslationLanguageLabel,
+        subtitleTranslationLanguageTitle = stringResource(Res.string.settings_playback_subtitle_translation_language),
+        subtitleTranslationLanguageOptions = subtitleTranslationLanguageOptions,
+        subtitleTranslationActive = subtitleTranslationStatus.isTranslating,
+        subtitleTranslationProgressPercent = subtitleTranslationStatus.progressPercent,
+        subtitleTranslationCompleted = subtitleTranslationStatus.completed,
+        subtitleTranslatingLabel = stringResource(Res.string.compose_player_translating_subtitles),
+        subtitleTranslatedCategoryLabel = stringResource(
+            Res.string.subtitle_translated_category_format,
+            subtitleTranslationLanguageLabel,
+        ),
         closeModalsToken = playerControlsCloseModalsToken,
         submitIntroSuccessToken = playerControlsSubmitIntroSuccessToken,
         notificationMessage = playerNotificationMessage,
@@ -1300,10 +1324,35 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
             }
             selectAddonSubtitleByUser(addon)
         }
+        "selectTranslatedAddonSubtitle" -> {
+            val addon = visibleAddonSubtitles.getOrNull(value.toInt()) ?: return true
+            playerControlsLog.d {
+                "selectTranslatedAddonSubtitle index=${value.toInt()} addonId=${addon.id} language=${addon.language} ${playerControlLogContext()}"
+            }
+            if (!playerSettingsUiState.autoTranslateSubtitlesEnabled) {
+                PlayerSettingsRepository.setAutoTranslateSubtitlesEnabled(true)
+            }
+            selectAddonSubtitleByUser(addon)
+        }
+        "selectTranslatedBuiltInSubtitle" -> {
+            val index = value.toInt()
+            playerControlsLog.d {
+                "selectTranslatedBuiltInSubtitle index=$index wasCustom=$useCustomSubtitles tracks=${availableSubtitleTracks.size} ${playerControlLogContext()}"
+            }
+            if (!playerSettingsUiState.autoTranslateSubtitlesEnabled) {
+                PlayerSettingsRepository.setAutoTranslateSubtitlesEnabled(true)
+            }
+            selectBuiltInSubtitleByUser(index)
+        }
         "subtitleTranslateToggle" -> {
             val enabled = !playerSettingsUiState.autoTranslateSubtitlesEnabled
             PlayerSettingsRepository.setAutoTranslateSubtitlesEnabled(enabled)
-            reloadSelectedAddonSubtitleForTranslation()
+            reloadSelectedSubtitleForTranslation()
+        }
+        "subtitleTranslationLanguage" -> {
+            val option = AvailableLanguageOptions.getOrNull(value.toInt()) ?: return true
+            PlayerSettingsRepository.setSubtitleTranslationLanguage(option.code)
+            reloadSelectedSubtitleForTranslation()
         }
         "subtitleVisibility" -> playerController?.setSubtitleVisible(value != 0.0)
         "subtitleDelayDelta" -> setSubtitleDelay((subtitleDelayMs + value.toInt()).coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS))
@@ -1902,6 +1951,8 @@ private fun autoSyncStatusLabel(state: AutoSyncState): StringResource = when (st
 @Composable
 private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerControlSubtitleSelection {
     val autoSync by AutoSyncSyncedSubtitle.status.collectAsState()
+    val translationStatus by SubtitleTranslationState.status.collectAsState()
+    val savedTranslations by SubtitleTranslationState.saved.collectAsState()
     val tracks = availableSubtitleTracks
     val selectedIndex = activeSubtitleIndex
     val selectedAddon = selectedAddonSubtitle
@@ -1921,14 +1972,62 @@ private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerCon
             selectedAddonSubtitle = selectedAddon,
         ).orEmpty()
     }
+    val translationTargetLanguage = normalizeSubtitleTranslationLanguage(
+        playerSettingsUiState.subtitleTranslationLanguage,
+    ) ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    val translationEnabled = playerSettingsUiState.autoTranslateSubtitlesEnabled
+    val translationSourceUrl = if (activeTorrentInfoHash != null) p2pResolvedSourceUrl else activeSourceUrl
+    val selectedTrack = tracks.firstOrNull { it.index == selectedIndex && selectedIndex != -1 }
+    val selectedTranslationKey = when {
+        selectedAddon != null &&
+            translationEnabled &&
+            isTranslatableAddonSubtitleForLanguage(selectedAddon, translationTargetLanguage) ->
+            addonSubtitleTranslationSourceKey(selectedAddon.url)
+        selectedTrack != null &&
+            translationEnabled &&
+            !translationSourceUrl.isNullOrBlank() &&
+            isTranslatableSubtitleLanguage(selectedTrack.language, translationTargetLanguage) ->
+            builtinSubtitleTranslationSourceKey(translationSourceUrl, selectedTrack.id)
+        else -> null
+    }
+    if (selectedTranslationKey != null &&
+        translationStatus.isActiveFor(selectedTranslationKey, translationTargetLanguage)
+    ) {
+        selectedLanguageKey = SubtitleTranslatedLanguageKey
+    }
+    val activeTranslationKey = translationStatus.sourceKey.takeIf {
+        translationEnabled &&
+            translationStatus.isTranslating &&
+            translationStatus.targetLanguage == translationTargetLanguage
+    }
+    val translatedOptions = buildTranslatedSubtitleSelectionOptions(
+        addonSubtitles = visibleAddonSubtitles,
+        subtitleTracks = tracks,
+        savedTranslations = savedTranslations,
+        targetLanguage = translationTargetLanguage,
+        sourceUrl = translationSourceUrl,
+        activeSourceKey = activeTranslationKey,
+    )
     val preferredLanguages = preferredSubtitleTargetsForSettings(playerSettingsUiState)
-    val languageItems = buildSubtitleLanguageItems(
+    val baseLanguageItems = buildSubtitleLanguageItems(
         subtitleTracks = tracks,
         addonSubtitles = visibleAddonSubtitles,
         preferredLanguages = preferredLanguages,
         showOnlyPreferredLanguages = subtitleStyle.showOnlyPreferredLanguages && preferredLanguages.isNotEmpty(),
         selectedLanguageKey = selectedLanguageKey,
     )
+    val translatedLanguageItem = translatedSubtitleLanguageItem(translatedOptions.size)
+    val languageItems = if (translatedLanguageItem != null) {
+        val offItem = baseLanguageItems.firstOrNull { it.key == SubtitleOffLanguageKey }
+        if (offItem != null) {
+            listOf(offItem, translatedLanguageItem) +
+                baseLanguageItems.filter { it.key != SubtitleOffLanguageKey }
+        } else {
+            baseLanguageItems + translatedLanguageItem
+        }
+    } else {
+        baseLanguageItems
+    }
     val noneLabel = stringResource(Res.string.compose_player_none)
     val unknownLabel = stringResource(Res.string.subtitle_language_unknown)
     val builtInLabel = stringResource(Res.string.compose_player_built_in)
@@ -1940,6 +2039,10 @@ private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerCon
             label = when (item.key) {
                 SubtitleOffLanguageKey -> noneLabel
                 SubtitleUnknownLanguageKey -> unknownLabel
+                SubtitleTranslatedLanguageKey -> stringResource(
+                    Res.string.subtitle_translated_category_format,
+                    languageLabelForCode(translationTargetLanguage),
+                )
                 else -> languageLabelForCode(item.key)
             },
             count = item.count,
@@ -1947,11 +2050,17 @@ private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerCon
         )
     }
     val options = languageItems.flatMap { language ->
-        buildSubtitleSelectionOptions(
-            languageKey = language.key,
-            subtitleTracks = tracks,
-            addonSubtitles = visibleAddonSubtitles,
-        ).map { option ->
+        val fromTranslatedCategory = language.key == SubtitleTranslatedLanguageKey
+        val languageOptions = if (fromTranslatedCategory) {
+            translatedOptions
+        } else {
+            buildSubtitleSelectionOptions(
+                languageKey = language.key,
+                subtitleTracks = tracks,
+                addonSubtitles = visibleAddonSubtitles,
+            )
+        }
+        languageOptions.map { option ->
             when (option) {
                 is SubtitleSelectionOption.BuiltIn -> PlayerControlSubtitleOptionItem(
                     id = option.id,
@@ -1966,7 +2075,8 @@ private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerCon
                     ),
                     metadata = forcedLabel.takeIf { option.track.isForced }.orEmpty(),
                     formatBadge = option.track.formatBadge?.label.orEmpty(),
-                    isSelected = option.id == selectedOptionId,
+                    isSelected = option.id == selectedOptionId && language.key == selectedLanguageKey,
+                    fromTranslatedCategory = fromTranslatedCategory,
                 )
 
                 is SubtitleSelectionOption.Addon -> {
@@ -1982,8 +2092,11 @@ private fun PlayerScreenRuntime.buildPlayerControlSubtitleSelection(): PlayerCon
                             it.isNotBlank() && it != title
                         }.orEmpty(),
                         formatBadge = option.subtitle.formatBadge?.label.orEmpty(),
-                        isSelected = option.id == selectedOptionId,
-                        isAutoSynced = option.id == selectedOptionId && syncState == AutoSyncState.SYNCED,
+                        isSelected = option.id == selectedOptionId && language.key == selectedLanguageKey,
+                        isAutoSynced = option.id == selectedOptionId &&
+                            language.key == selectedLanguageKey &&
+                            syncState == AutoSyncState.SYNCED,
+                        fromTranslatedCategory = fromTranslatedCategory,
                     )
                 }
             }
