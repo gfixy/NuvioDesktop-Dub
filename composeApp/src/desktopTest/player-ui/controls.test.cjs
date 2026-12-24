@@ -164,6 +164,7 @@ const subtitlePanelState = {
   onLabel: "On",
   offLabel: "Off",
   hasSelectedAddonSubtitle: true,
+  hasSelectedSubtitle: true,
   autoTranslateSubtitlesEnabled: true,
   subtitleTranslateLabel: "Translate subtitles",
   subtitleTranslationLanguageCode: "tr",

@@ -540,6 +540,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         subtitleStyle = activeSubtitleStyle,
         subtitleDelayMs = subtitleDelayMs,
         hasSelectedAddonSubtitle = selectedAddonSubtitle != null,
+        hasSelectedSubtitle = selectedAddonSubtitle != null || activeSubtitleIndex >= 0,
         subtitleAutoSyncCapturedPositionMs = subtitleAutoSyncState.capturedPositionMs ?: -1L,
         subtitleAutoSyncCues = playerControlAutoSyncCues,
         subtitleAutoSyncIsLoading = subtitleAutoSyncState.isLoading,

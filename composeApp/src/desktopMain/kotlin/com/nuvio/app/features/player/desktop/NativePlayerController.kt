@@ -1347,6 +1347,17 @@ internal class NativePlayerController(
                     SubtitleTranslationState.onProgress(sourceKey, targetLanguage, progress)
                 }
             },
+            onPartial = { partialPath ->
+                SwingUtilities.invokeLater {
+                    showPartialTranslatedSubtitle(
+                        playerHandle = playerHandle,
+                        token = token,
+                        expectedAddonUrl = url,
+                        expectedEmbeddedKey = null,
+                        partialPath = partialPath,
+                    )
+                }
+            },
             onTranslated = { translatedPath ->
                 SwingUtilities.invokeLater {
                     finishTranslationOnMain(
@@ -1406,6 +1417,17 @@ internal class NativePlayerController(
                     SubtitleTranslationState.onProgress(sourceKey, targetLanguage, progress)
                 }
             },
+            onPartial = { partialPath ->
+                SwingUtilities.invokeLater {
+                    showPartialTranslatedSubtitle(
+                        playerHandle = playerHandle,
+                        token = token,
+                        expectedAddonUrl = null,
+                        expectedEmbeddedKey = sourceKey,
+                        partialPath = partialPath,
+                    )
+                }
+            },
             onTranslated = { translatedPath ->
                 SwingUtilities.invokeLater {
                     finishTranslationOnMain(
@@ -1420,6 +1442,26 @@ internal class NativePlayerController(
                 }
             },
         )
+    }
+
+    private fun showPartialTranslatedSubtitle(
+        playerHandle: Long,
+        token: Long,
+        expectedAddonUrl: String?,
+        expectedEmbeddedKey: String?,
+        partialPath: String,
+    ) {
+        if (token != subtitleTranslationToken) return
+        if (expectedAddonUrl != null && activeExternalSubtitleUrl != expectedAddonUrl) return
+        if (expectedEmbeddedKey != null && activeEmbeddedSubtitleKey != expectedEmbeddedKey) return
+        val activeHandle = handle
+        if (activeHandle == 0L || activeHandle != playerHandle || releaseRequested) return
+        runCatching {
+            NativePlayerBridge.clearExternalSubtitles(activeHandle)
+            NativePlayerBridge.addSubtitleUrl(activeHandle, partialPath)
+        }.onFailure { error ->
+            log.w(error) { "failed to show partial translated subtitle" }
+        }
     }
 
     private fun finishTranslationOnMain(
@@ -2138,6 +2180,8 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         appendJsonField("subtitleDelayMs", subtitleDelayMs)
         append(',')
         appendJsonField("hasSelectedAddonSubtitle", hasSelectedAddonSubtitle)
+        append(',')
+        appendJsonField("hasSelectedSubtitle", hasSelectedSubtitle)
         append(',')
         appendJsonField("subtitleAutoSyncCapturedPositionMs", subtitleAutoSyncCapturedPositionMs)
         append(',')

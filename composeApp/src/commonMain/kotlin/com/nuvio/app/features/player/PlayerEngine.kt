@@ -325,6 +325,7 @@ data class PlayerControlsState(
     val subtitleStyle: SubtitleStyleState = SubtitleStyleState.DEFAULT,
     val subtitleDelayMs: Int = 0,
     val hasSelectedAddonSubtitle: Boolean = false,
+    val hasSelectedSubtitle: Boolean = false,
     val subtitleAutoSyncCapturedPositionMs: Long = -1L,
     val subtitleAutoSyncCues: List<PlayerControlSubtitleCueItem> = emptyList(),
     val subtitleAutoSyncIsLoading: Boolean = false,

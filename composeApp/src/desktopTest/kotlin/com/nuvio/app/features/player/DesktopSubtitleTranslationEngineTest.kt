@@ -161,6 +161,53 @@ class DesktopSubtitleTranslationEngineTest {
     }
 
     @Test
+    fun exposesPartiallyTranslatedSubtitleWhileChunksContinue() = runTest {
+        val cacheDir = createTempDirectory("subtitle-translation-partial").toFile()
+        try {
+            val cueCount = 85
+            val srt = (0 until cueCount).joinToString("\n\n") { index ->
+                val start = index * 2
+                val end = start + 1
+                "${index + 1}\n00:00:${start.toString().padStart(2, '0')},000 --> 00:00:${end.toString().padStart(2, '0')},000\nLine $index"
+            }
+            val engine = DesktopSubtitleTranslationEngine(
+                httpRequest = { _, _, _, body, _ ->
+                    rawResponse(jsonArray(formValues(body).map { "TR:$it" }))
+                },
+                sourceBytesReader = { _, _, _ -> srt.toByteArray() },
+                cacheDirProvider = { cacheDir },
+            )
+            val partialContents = mutableListOf<String>()
+
+            val path = engine.translate(
+                url = sourceUrl("srt"),
+                headers = emptyMap(),
+                targetLanguage = "tr",
+                onPartialPath = { partialPath ->
+                    partialContents += File(partialPath).readText()
+                },
+            )
+
+            assertNotNull(path)
+            assertEquals(3, partialContents.size)
+            val firstPartial = partialContents.first()
+            assertTrue(firstPartial.contains("TR:Line 0"))
+            assertTrue(firstPartial.contains("TR:Line 39"))
+            assertTrue(firstPartial.contains("\nLine 40\n"))
+            assertFalse(firstPartial.contains("TR:Line 40"))
+            val lastPartial = partialContents.last()
+            assertTrue(lastPartial.contains("TR:Line 84"))
+            assertFalse(lastPartial.contains("\nLine 84\n"))
+            val finalText = File(path).readText()
+            assertTrue(finalText.contains("TR:Line 0"))
+            assertTrue(finalText.contains("TR:Line 84"))
+            assertTrue(cacheDir.listFiles().orEmpty().none { it.name.startsWith("partial_") })
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun translatesAssDialogueTextWhileKeepingScriptAndTimingFields() = runTest {
         val cacheDir = createTempDirectory("subtitle-translation-ass").toFile()
         try {

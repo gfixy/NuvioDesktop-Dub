@@ -424,6 +424,7 @@ let state = {
   customSubtitleStylingEnabled: false,
   subtitleDelayMs: 0,
   hasSelectedAddonSubtitle: false,
+  hasSelectedSubtitle: false,
   subtitleAutoSyncCapturedPositionMs: -1,
   subtitleAutoSyncCues: [],
   subtitleAutoSyncIsLoading: false,
@@ -1786,7 +1787,7 @@ const renderSubtitleTranslateToggle = () => {
     : (state.offLabel || "Off");
   subtitleTranslateToggle.classList.toggle("primary", enabled);
   subtitleTranslateToggle.setAttribute("aria-pressed", enabled ? "true" : "false");
-  subtitleTranslateToggle.disabled = !state.hasSelectedAddonSubtitle;
+  subtitleTranslateToggle.disabled = !(state.hasSelectedSubtitle === true || state.hasSelectedAddonSubtitle === true);
 
   const translationLanguageTitle = state.subtitleTranslationLanguageTitle || "Translation language";
   const translationLanguageLabel = state.subtitleTranslationLanguageLabel || "Turkish";

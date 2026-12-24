@@ -70,6 +70,7 @@ internal object DesktopSubtitleTranslator {
         headers: Map<String, String>,
         targetLanguage: String,
         onProgress: (Int) -> Unit,
+        onPartial: (String) -> Unit = {},
         onTranslated: (String?) -> Unit,
     ) {
         ensureLoaded()
@@ -90,6 +91,7 @@ internal object DesktopSubtitleTranslator {
                     headers = headers,
                     targetLanguage = language,
                     onProgress = { progress -> if (requestId.get() == id) onProgress(progress) },
+                    onPartialPath = { path -> if (requestId.get() == id) onPartial(path) },
                 )
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -120,6 +122,7 @@ internal object DesktopSubtitleTranslator {
         label: String,
         targetLanguage: String,
         onProgress: (Int) -> Unit,
+        onPartial: (String) -> Unit = {},
         onTranslated: (String?) -> Unit,
     ) {
         ensureLoaded()
@@ -164,6 +167,7 @@ internal object DesktopSubtitleTranslator {
                             }
                         },
                         languageHint = language,
+                        onPartialPath = { path -> if (requestId.get() == id) onPartial(path) },
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -279,6 +283,7 @@ internal class DesktopSubtitleTranslationEngine(
         targetLanguage: String = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE,
         onProgress: (Int) -> Unit = {},
         languageHint: String? = null,
+        onPartialPath: ((String) -> Unit)? = null,
     ): String? {
         onProgress(0)
         val bytes = sourceBytesReader(url, headers, MAX_SUBTITLE_BYTES)
@@ -289,7 +294,14 @@ internal class DesktopSubtitleTranslationEngine(
             ?: return null
         val format = PlayerSubtitleCueParser.fileExtension(original, url)
         if (format != "srt" && format != "vtt" && format != "ass") return null
-        return translateContent(original, format, targetLanguage, onProgress, languageHint)
+        return translateContent(
+            content = original,
+            format = format,
+            targetLanguage = targetLanguage,
+            onProgress = onProgress,
+            languageHint = languageHint,
+            onPartialPath = onPartialPath,
+        )
     }
 
     suspend fun translateContent(
@@ -298,6 +310,7 @@ internal class DesktopSubtitleTranslationEngine(
         targetLanguage: String = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE,
         onProgress: (Int) -> Unit = {},
         languageHint: String? = null,
+        onPartialPath: ((String) -> Unit)? = null,
     ): String? {
         val language = normalizeSubtitleTranslationLanguage(targetLanguage)
             ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
@@ -314,9 +327,41 @@ internal class DesktopSubtitleTranslationEngine(
             return target.absolutePath
         }
 
-        val translated = when (normalizedFormat) {
-            "ass" -> translateAss(original, language, onProgress)
-            else -> translateTimedText(original, language, onProgress)
+        cacheDir.listFiles()
+            ?.filter { it.name.startsWith("partial_${cacheKey}_") }
+            ?.forEach { it.delete() }
+        val partialFiles = mutableListOf<File>()
+        var partialIndex = 0
+        val onPartialContent: ((String) -> Unit)? = onPartialPath?.let { callback ->
+            { partialContent: String ->
+                partialIndex++
+                val partial = File(
+                    cacheDir,
+                    "partial_${cacheKey}_${partialIndex}_$language.$normalizedFormat",
+                )
+                val partialTemp = File(cacheDir, "${partial.name}.tmp")
+                val written = runCatching {
+                    partialTemp.writeText(partialContent, Charsets.UTF_8)
+                    if (partialTemp.renameTo(partial)) {
+                        true
+                    } else {
+                        partialTemp.delete()
+                        false
+                    }
+                }.getOrDefault(false)
+                if (written) {
+                    partialFiles += partial
+                    callback(partial.absolutePath)
+                }
+            }
+        }
+        val translated = try {
+            when (normalizedFormat) {
+                "ass" -> translateAss(original, language, onProgress, onPartialContent)
+                else -> translateTimedText(original, language, onProgress, onPartialContent)
+            }
+        } finally {
+            partialFiles.forEach { it.delete() }
         } ?: return null
         if (translated == original) return null
 
@@ -346,9 +391,10 @@ internal class DesktopSubtitleTranslationEngine(
         content: String,
         targetLanguage: String,
         onProgress: (Int) -> Unit,
+        onPartial: ((String) -> Unit)? = null,
     ): String? {
         val normalized = content.replace("\r\n", "\n").replace('\r', '\n')
-        val lines = normalized.split('\n').toMutableList()
+        val lines = normalized.split('\n')
         val edits = mutableListOf<CueTextEdit>()
         var index = 0
         while (index < lines.size) {
@@ -374,12 +420,27 @@ internal class DesktopSubtitleTranslationEngine(
         }
         if (edits.isEmpty()) return null
 
-        val translations = translateBatch(edits.map { cleanMarkup(it.text) }, targetLanguage, onProgress)
-            ?: return null
+        val translations = translateBatch(
+            texts = edits.map { cleanMarkup(it.text) },
+            targetLanguage = targetLanguage,
+            onProgress = onProgress,
+            onPartial = { partial ->
+                onPartial?.invoke(buildTimedText(lines, edits, partial))
+            },
+        ) ?: return null
+        return buildTimedText(lines, edits, translations)
+    }
+
+    private fun buildTimedText(
+        sourceLines: List<String>,
+        edits: List<CueTextEdit>,
+        translations: List<String?>,
+    ): String {
+        val lines = sourceLines.toMutableList()
         for (editIndex in edits.indices.reversed()) {
-            val edit = edits[editIndex]
-            val translated = translations[editIndex]?.trim().orEmpty()
+            val translated = translations.getOrNull(editIndex)?.trim().orEmpty()
             if (translated.isBlank()) continue
+            val edit = edits[editIndex]
             lines[edit.lineIndex] = translated
             repeat(edit.extraLineCount) { lines.removeAt(edit.lineIndex + 1) }
         }
@@ -396,9 +457,10 @@ internal class DesktopSubtitleTranslationEngine(
         content: String,
         targetLanguage: String,
         onProgress: (Int) -> Unit,
+        onPartial: ((String) -> Unit)? = null,
     ): String? {
         val normalized = content.replace("\r\n", "\n").replace('\r', '\n')
-        val lines = normalized.split('\n').toMutableList()
+        val lines = normalized.split('\n')
         val edits = mutableListOf<AssEdit>()
         var inEvents = false
         var formatFields: List<String>? = null
@@ -442,9 +504,25 @@ internal class DesktopSubtitleTranslationEngine(
         }
         if (edits.isEmpty()) return null
 
-        val translations = translateBatch(edits.map { it.text }, targetLanguage, onProgress) ?: return null
+        val translations = translateBatch(
+            texts = edits.map { it.text },
+            targetLanguage = targetLanguage,
+            onProgress = onProgress,
+            onPartial = { partial ->
+                onPartial?.invoke(buildAss(lines, edits, partial))
+            },
+        ) ?: return null
+        return buildAss(lines, edits, translations)
+    }
+
+    private fun buildAss(
+        sourceLines: List<String>,
+        edits: List<AssEdit>,
+        translations: List<String?>,
+    ): String {
+        val lines = sourceLines.toMutableList()
         for (editIndex in edits.indices) {
-            val translated = translations[editIndex]?.trim().orEmpty()
+            val translated = translations.getOrNull(editIndex)?.trim().orEmpty()
             if (translated.isBlank()) continue
             val edit = edits[editIndex]
             lines[edit.lineIndex] = edit.prefix + translated.replace("\n", "\\N")
@@ -479,10 +557,11 @@ internal class DesktopSubtitleTranslationEngine(
         texts: List<String>,
         targetLanguage: String,
         onProgress: (Int) -> Unit,
+        onPartial: ((List<String?>) -> Unit)? = null,
     ): List<String>? {
-        val result = MutableList(texts.size) { texts[it] }
+        val result = MutableList<String?>(texts.size) { null }
         val chunks = planTranslationChunks(texts)
-        if (chunks.isEmpty()) return result
+        if (chunks.isEmpty()) return texts
         var doneChunks = 0
         for (chunkIndices in chunks) {
             val translatedChunk = requestTranslations(chunkIndices.map { texts[it] }, targetLanguage)
@@ -493,8 +572,9 @@ internal class DesktopSubtitleTranslationEngine(
             }
             doneChunks++
             onProgress((doneChunks * 100) / chunks.size)
+            onPartial?.invoke(result.toList())
         }
-        return result
+        return result.mapIndexed { index, value -> value ?: texts[index] }
     }
 
     private suspend fun requestTranslations(

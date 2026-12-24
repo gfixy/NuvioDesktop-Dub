@@ -84,7 +84,7 @@ internal fun PlayerScreenRuntime.reloadSelectedSubtitleForTranslation() {
         attachSelectedAddonSubtitleWithAutoSync(subtitle.url)
         return
     }
-    val index = selectedSubtitleIndex
+    val index = activeSubtitleIndex
     if (index >= 0) {
         playerController?.clearExternalSubtitleAndSelect(index)
     }
