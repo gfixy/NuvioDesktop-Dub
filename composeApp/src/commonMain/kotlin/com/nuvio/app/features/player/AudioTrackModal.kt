@@ -1,11 +1,15 @@
 package com.nuvio.app.features.player
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,14 +22,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,9 +37,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,17 +52,25 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.compose_action_off
+import nuvio.composeapp.generated.resources.compose_action_on
+import nuvio.composeapp.generated.resources.compose_player_audio
 import nuvio.composeapp.generated.resources.compose_player_audio_amplification
-import nuvio.composeapp.generated.resources.compose_player_audio_amplification_keep
 import nuvio.composeapp.generated.resources.compose_player_audio_delay
-import nuvio.composeapp.generated.resources.compose_player_audio_tracks
 import nuvio.composeapp.generated.resources.compose_player_center_mix
-import nuvio.composeapp.generated.resources.compose_player_night_mode
 import nuvio.composeapp.generated.resources.compose_player_no_audio_tracks_available
 import nuvio.composeapp.generated.resources.compose_player_reset
+import nuvio.composeapp.generated.resources.player_audio_center_mix_unavailable
+import nuvio.composeapp.generated.resources.player_audio_delay_range_hint
+import nuvio.composeapp.generated.resources.player_audio_downmix_center_mix
 import nuvio.composeapp.generated.resources.player_audio_dub_auto_sync
 import nuvio.composeapp.generated.resources.player_audio_dub_label
+import nuvio.composeapp.generated.resources.player_audio_keep_between_sessions
+import nuvio.composeapp.generated.resources.player_audio_night_mode_state
+import nuvio.composeapp.generated.resources.player_audio_range_hint
 import nuvio.composeapp.generated.resources.player_audio_search_dub
 import nuvio.composeapp.generated.resources.settings_playback_night_mode_light
 import nuvio.composeapp.generated.resources.settings_playback_night_mode_medium
@@ -65,6 +82,8 @@ import kotlin.math.abs
 private const val AUDIO_DELAY_HOLD_STEP_MS = 50
 private const val AUDIO_DELAY_HOLD_FAST_STEP_MS = 100
 private const val AUDIO_DELAY_HOLD_FAST_AFTER_MS = 2_000L
+private const val AUDIO_STEP_HOLD_START_MS = 450L
+private const val AUDIO_STEP_HOLD_REPEAT_MS = 80L
 private val AUDIO_PANEL_SIDE_BY_SIDE_MIN_WIDTH = 760.dp
 
 @Composable
@@ -84,6 +103,7 @@ fun AudioTrackModal(
     onAudioAmplificationChanged: (Int) -> Unit = {},
     onKeepAudioAmplificationChanged: (Boolean) -> Unit = {},
     showCenterMix: Boolean = false,
+    centerMixAvailable: Boolean = false,
     centerMixLevelDb: Int = 0,
     onCenterMixLevelChanged: (Int) -> Unit = {},
     showNightMode: Boolean = false,
@@ -121,9 +141,7 @@ fun AudioTrackModal(
                 if (showAudioAmplification) {
                     AudioAmplificationSection(
                         gainDb = audioAmplificationDb,
-                        keep = keepAudioAmplification,
                         onGainChanged = onAudioAmplificationChanged,
-                        onKeepChanged = onKeepAudioAmplificationChanged,
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }
@@ -131,6 +149,7 @@ fun AudioTrackModal(
                 if (showCenterMix) {
                     CenterMixSection(
                         levelDb = centerMixLevelDb,
+                        enabled = centerMixAvailable,
                         onLevelChanged = onCenterMixLevelChanged,
                         modifier = Modifier.padding(top = 12.dp),
                     )
@@ -141,6 +160,14 @@ fun AudioTrackModal(
                         mode = nightMode,
                         onModeChanged = onNightModeChanged,
                         modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+
+                if (showAudioAmplification) {
+                    KeepBetweenSessionsRow(
+                        keep = keepAudioAmplification,
+                        onKeepChanged = onKeepAudioAmplificationChanged,
+                        modifier = Modifier.padding(top = 14.dp),
                     )
                 }
             }
@@ -261,7 +288,7 @@ fun AudioTrackModal(
 @Composable
 private fun AudioTracksHeader() {
     Text(
-        text = stringResource(Res.string.compose_player_audio_tracks),
+        text = stringResource(Res.string.compose_player_audio),
         color = Color.White,
         style = MaterialTheme.typography.headlineMedium,
         modifier = Modifier.padding(bottom = 8.dp),
@@ -281,36 +308,33 @@ private fun NoAudioTracksText() {
 @Composable
 private fun CenterMixSection(
     levelDb: Int,
+    enabled: Boolean,
     onLevelChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val currentDb = levelDb.coerceIn(CENTER_MIX_LEVEL_MIN_DB, CENTER_MIX_LEVEL_MAX_DB)
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = stringResource(Res.string.compose_player_center_mix),
-            color = Color.White,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SubtitleStyleStepper(
-                value = if (currentDb > 0) "+$currentDb dB" else "$currentDb dB",
-                onDecrease = { onLevelChanged(currentDb - 1) },
-                onIncrease = { onLevelChanged(currentDb + 1) },
+    AudioAdjustmentSection(
+        title = stringResource(
+            Res.string.player_audio_downmix_center_mix,
+            stringResource(Res.string.compose_player_center_mix),
+        ),
+        value = formatSignedDb(currentDb),
+        hint = if (enabled) {
+            stringResource(
+                Res.string.player_audio_range_hint,
+                "$CENTER_MIX_LEVEL_MIN_DB dB",
+                "$CENTER_MIX_LEVEL_MAX_DB dB",
             )
-            SubtitleTextAction(
-                label = stringResource(Res.string.compose_player_reset),
-                enabled = currentDb != 0,
-                onClick = { onLevelChanged(0) },
-            )
-        }
-    }
+        } else {
+            stringResource(Res.string.player_audio_center_mix_unavailable)
+        },
+        enabled = enabled,
+        onDecrease = { onLevelChanged(currentDb - 1) },
+        onIncrease = { onLevelChanged(currentDb + 1) },
+        actionLabel = if (enabled && currentDb != 0) stringResource(Res.string.compose_player_reset) else null,
+        onAction = { onLevelChanged(0) },
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -319,33 +343,22 @@ private fun NightModeSection(
     onModeChanged: (NightMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    val nextMode = NightMode.entries[(NightMode.entries.indexOf(mode) + 1) % NightMode.entries.size]
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+            .clickable { onModeChanged(nextMode) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Text(
-            text = stringResource(Res.string.compose_player_night_mode),
+            text = stringResource(
+                Res.string.player_audio_night_mode_state,
+                nightModeLevelLabel(mode),
+            ),
             color = Color.White,
             style = MaterialTheme.typography.bodyMedium,
         )
-        FlowRow(
-            modifier = Modifier.selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            NightMode.entries.forEach { level ->
-                val selected = level == mode
-                AudioChip(
-                    label = nightModeLevelLabel(level),
-                    checked = selected,
-                    interaction = Modifier.selectable(
-                        selected = selected,
-                        role = Role.RadioButton,
-                        onClick = { onModeChanged(level) },
-                    ),
-                )
-            }
-        }
     }
 }
 
@@ -360,86 +373,46 @@ private fun nightModeLevelLabel(mode: NightMode): String = when (mode) {
 @Composable
 private fun AudioAmplificationSection(
     gainDb: Int,
-    keep: Boolean,
     onGainChanged: (Int) -> Unit,
-    onKeepChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val currentDb = gainDb.coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = stringResource(Res.string.compose_player_audio_amplification),
-            color = Color.White,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SubtitleStyleStepper(
-                value = if (currentDb > 0) "+$currentDb dB" else "$currentDb dB",
-                onDecrease = { onGainChanged(currentDb - 1) },
-                onIncrease = { onGainChanged(currentDb + 1) },
-            )
-            AudioToggleChip(
-                label = stringResource(Res.string.compose_player_audio_amplification_keep),
-                checked = keep,
-                onCheckedChange = onKeepChanged,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AudioToggleChip(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    AudioChip(
-        label = label,
-        checked = checked,
-        interaction = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+    AudioAdjustmentSection(
+        title = stringResource(Res.string.compose_player_audio_amplification),
+        value = formatSignedDb(currentDb),
+        hint = stringResource(
+            Res.string.player_audio_range_hint,
+            "$AUDIO_AMPLIFICATION_MIN_DB dB",
+            "$AUDIO_AMPLIFICATION_MAX_DB dB",
+        ),
+        onDecrease = { onGainChanged(currentDb - 1) },
+        onIncrease = { onGainChanged(currentDb + 1) },
+        actionLabel = if (currentDb != AUDIO_AMPLIFICATION_MIN_DB) stringResource(Res.string.compose_player_reset) else null,
+        onAction = { onGainChanged(AUDIO_AMPLIFICATION_MIN_DB) },
+        modifier = modifier,
     )
 }
 
-/** A chip that is highlighted with a check mark while [checked]; [interaction] makes it clickable. */
+/** Text row that turns keeping the amplification and center mix levels between sessions on or off. */
 @Composable
-private fun AudioChip(
-    label: String,
-    checked: Boolean,
-    interaction: Modifier,
+private fun KeepBetweenSessionsRow(
+    keep: Boolean,
+    onKeepChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val tokens = MaterialTheme.nuvio
-    val contentColor = if (checked) tokens.colors.onAccent else Color.White
-
-    Row(
-        modifier = Modifier
+    Box(
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (checked) tokens.colors.accent else Color.White.copy(alpha = 0.08f))
-            .then(interaction)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .toggleable(value = keep, role = Role.Switch, onValueChange = onKeepChanged)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
     ) {
-        if (checked) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(16.dp),
-            )
-        }
         Text(
-            text = label,
-            color = contentColor,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            text = stringResource(
+                Res.string.player_audio_keep_between_sessions,
+                stringResource(if (keep) Res.string.compose_action_on else Res.string.compose_action_off),
+            ),
+            color = Color.White,
+            style = MaterialTheme.typography.bodyMedium,
         )
     }
 }
@@ -454,35 +427,142 @@ private fun AudioDelaySection(
     // Holding a button steps faster the longer it is held.
     fun holdStepMs(heldMs: Long): Int =
         if (heldMs >= AUDIO_DELAY_HOLD_FAST_AFTER_MS) AUDIO_DELAY_HOLD_FAST_STEP_MS else AUDIO_DELAY_HOLD_STEP_MS
+    AudioAdjustmentSection(
+        title = stringResource(Res.string.compose_player_audio_delay),
+        value = formatAudioDelay(currentDelayMs),
+        hint = stringResource(
+            Res.string.player_audio_delay_range_hint,
+            formatAudioRangeSeconds(AUDIO_DELAY_MIN_MS),
+            formatAudioRangeSeconds(AUDIO_DELAY_MAX_MS),
+        ),
+        onDecrease = { onDelayChanged(currentDelayMs - AUDIO_DELAY_STEP_MS) },
+        onIncrease = { onDelayChanged(currentDelayMs + AUDIO_DELAY_STEP_MS) },
+        onDecreaseHold = { heldMs -> onDelayChanged(currentDelayMs - holdStepMs(heldMs)) },
+        onIncreaseHold = { heldMs -> onDelayChanged(currentDelayMs + holdStepMs(heldMs)) },
+        actionLabel = if (currentDelayMs != 0) stringResource(Res.string.compose_player_reset) else null,
+        onAction = { onDelayChanged(0) },
+        modifier = modifier,
+    )
+}
 
+@Composable
+private fun AudioAdjustmentSection(
+    title: String,
+    value: String,
+    hint: String,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onDecreaseHold: ((Long) -> Unit)? = null,
+    onIncreaseHold: ((Long) -> Unit)? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = stringResource(Res.string.compose_player_audio_delay),
+            text = title,
             color = Color.White,
             style = MaterialTheme.typography.bodyMedium,
         )
+        Text(
+            text = value,
+            color = Color.White.copy(alpha = if (enabled) 1f else 0.5f),
+            style = MaterialTheme.typography.titleMedium,
+        )
         Row(
+            modifier = Modifier.alpha(if (enabled) 1f else 0.42f),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SubtitleStyleStepper(
-                value = formatAudioDelay(currentDelayMs),
-                onDecrease = { onDelayChanged(currentDelayMs - AUDIO_DELAY_STEP_MS) },
-                onIncrease = { onDelayChanged(currentDelayMs + AUDIO_DELAY_STEP_MS) },
-                onDecreaseHold = { heldMs -> onDelayChanged(currentDelayMs - holdStepMs(heldMs)) },
-                onIncreaseHold = { heldMs -> onDelayChanged(currentDelayMs + holdStepMs(heldMs)) },
-                valueWidth = 96.dp,
+            AudioStepButton(
+                icon = Icons.Rounded.Remove,
+                enabled = enabled,
+                onClick = onDecrease,
+                onHold = onDecreaseHold,
             )
-            SubtitleTextAction(
-                label = stringResource(Res.string.compose_player_reset),
-                enabled = currentDelayMs != 0,
-                onClick = { onDelayChanged(0) },
+            AudioStepButton(
+                icon = Icons.Rounded.Add,
+                enabled = enabled,
+                onClick = onIncrease,
+                onHold = onIncreaseHold,
             )
+            if (actionLabel != null && onAction != null) {
+                SubtitleTextAction(label = actionLabel, enabled = enabled, onClick = onAction)
+            }
+        }
+        Text(
+            text = hint,
+            color = Color.White.copy(alpha = 0.64f),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun AudioStepButton(
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onHold: ((heldMs: Long) -> Unit)? = null,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    // True while a hold is repeating, so the release that ends it is not also counted as a tap.
+    val holdRepeated = remember { BooleanArray(1) }
+    if (onHold != null) {
+        val isPressed by interactionSource.collectIsPressedAsState()
+        val latestOnHold by rememberUpdatedState(onHold)
+        LaunchedEffect(isPressed, enabled) {
+            if (!isPressed || !enabled) return@LaunchedEffect
+            try {
+                delay(AUDIO_STEP_HOLD_START_MS)
+                var heldMs = AUDIO_STEP_HOLD_START_MS
+                while (isActive) {
+                    holdRepeated[0] = true
+                    latestOnHold(heldMs)
+                    delay(AUDIO_STEP_HOLD_REPEAT_MS)
+                    heldMs += AUDIO_STEP_HOLD_REPEAT_MS
+                }
+            } finally {
+                holdRepeated[0] = false
+            }
         }
     }
+
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+            ) {
+                if (holdRepeated[0]) holdRepeated[0] = false else onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+private fun formatSignedDb(db: Int): String = if (db > 0) "+$db dB" else "$db dB"
+
+private fun formatAudioRangeSeconds(ms: Int): String {
+    val sign = if (ms < 0) "-" else ""
+    val absoluteMs = abs(ms)
+    val whole = absoluteMs / 1000
+    val fraction = (absoluteMs % 1000) / 10
+    return "$sign$whole.${fraction.toString().padStart(2, '0')}s"
 }
 
 private fun formatAudioDelay(delayMs: Int): String {
@@ -555,6 +635,12 @@ private fun DubSwitchRow(
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = stringResource(if (checked) Res.string.compose_action_on else Res.string.compose_action_off),
+            color = Color.White.copy(alpha = 0.72f),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
         )
         Switch(
             checked = checked,

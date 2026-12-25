@@ -375,6 +375,12 @@
     <string name="player_audio_dub_label">%1$s Dublaj</string>
     <string name="player_audio_search_dub">%1$s dublaj ara</string>
     <string name="player_audio_dub_auto_sync">Dublajı otomatik senkronla</string>
+    <string name="player_audio_range_hint">Aralık: %1$s - %2$s</string>
+    <string name="player_audio_delay_range_hint">Aralık: %1$s ile %2$s arası</string>
+    <string name="player_audio_downmix_center_mix">Downmix: %1$s</string>
+    <string name="player_audio_center_mix_unavailable">Merkez miks yalnızca FFmpeg downmix aktifken kullanılabilir.</string>
+    <string name="player_audio_night_mode_state">Gece modu: %1$s</string>
+    <string name="player_audio_keep_between_sessions">Oturumlar arası sakla: %1$s</string>
     <string name="compose_player_night_mode">Gece modu</string>
     <string name="compose_player_audio">Ses</string>
     <string name="compose_player_auto_sync">Otomatik Senkronizasyon</string>
@@ -2749,7 +2755,7 @@ Bu özelliği tamamen kendi sorumluluğunuzda kullanırsınız. P2P istediğiniz
     <string name="addons_tracking_consent_body">%1$s bir izleme eklentisidir. Nuvio etkinliklerinizi bu eklentiye gönderecektir: oynatma konumuyla birlikte ne oynattığınız, duraklattığınız ve durdurduğunuz, kitaplığınıza ne eklediğiniz veya kaldırdığınız ve neyi izlendi veya izlenmedi olarak işaretlediğiniz. Bu veriler Nuvio'dan ayrılır ve eklentinin geliştiricisi ve bağlandığı hizmet tarafından işlenir.</string>
     <string name="addons_tracking_consent_checkbox">İzleme etkinliğimi ve kitaplığımı bu eklentiyle paylaşmayı kabul ediyorum</string>
     <string name="compose_player_audio_delay">Ses Gecikmesi</string>
-    <string name="compose_player_audio_amplification">Yükseltme</string>
+    <string name="compose_player_audio_amplification">Yükseltme (PCM)</string>
     <string name="compose_player_audio_amplification_keep">Sonraki videolar için sakla</string>
     <string name="compose_player_center_mix">Merkez Miks Seviyesi</string>
     <string name="settings_continue_watching_click_action_title">Seçildiğinde</string>
