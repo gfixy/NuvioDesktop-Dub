@@ -2389,8 +2389,6 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             playerSettingsUiState = playerSettingsUiState.copy(audioSourceAutoSyncEnabled = enabled)
             if (enabled) startAudioSourceAutoSyncIfNeeded()
         },
-        externalAudioSourceName = activeAudioSourceStream?.addonName?.takeIf { it.isNotBlank() }
-            ?: activeAudioSourceStream?.streamLabel,
         externalAudioLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
             ?: activeAudioSourceStream?.let { stream ->
                 audioTracks.firstOrNull { it.isExternal && it.language != null }?.language

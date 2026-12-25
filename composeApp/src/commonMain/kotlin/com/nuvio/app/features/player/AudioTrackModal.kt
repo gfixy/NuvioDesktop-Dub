@@ -115,7 +115,6 @@ fun AudioTrackModal(
     onDubSearchChanged: (Boolean) -> Unit = {},
     dubAutoSyncEnabled: Boolean = false,
     onDubAutoSyncChanged: (Boolean) -> Unit = {},
-    externalAudioSourceName: String? = null,
     externalAudioLanguage: String? = null,
 ) {
     PlayerOverlayScaffold(
@@ -206,7 +205,6 @@ fun AudioTrackModal(
                                     track = track,
                                     isSelected = track.index == selectedIndex,
                                     onClick = { onTrackSelected(track.index) },
-                                    externalAudioSourceName = externalAudioSourceName,
                                     externalAudioLanguage = externalAudioLanguage,
                                 )
                             }
@@ -270,7 +268,6 @@ fun AudioTrackModal(
                                         track = track,
                                         isSelected = track.index == selectedIndex,
                                         onClick = { onTrackSelected(track.index) },
-                                        externalAudioSourceName = externalAudioSourceName,
                                         externalAudioLanguage = externalAudioLanguage,
                                     )
                                 }
@@ -661,18 +658,14 @@ private fun DubSwitchRow(
 private fun audioTrackRowHeading(
     track: AudioTrack,
     languageLabel: String?,
-    externalAudioSourceName: String?,
 ): String {
     val formatSummary = audioTrackFormatSummary(track)
     if (track.isExternal) {
+        // Name the dub by its language, not by the addon that supplied it.
         val dubTitle = languageLabel
             ?.let { stringResource(Res.string.player_audio_dub_label, it) }
             ?: track.label
-        val base = listOfNotNull(
-            dubTitle,
-            externalAudioSourceName?.takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
-        return formatSummary?.let { "$base ($it)" } ?: base
+        return formatSummary?.let { "$dubTitle ($it)" } ?: dubTitle
     }
     val labelBase = track.label.substringBefore(" (").trim()
     val looksLikeLanguage = languageLabel != null && (
@@ -691,7 +684,6 @@ private fun AudioTrackRow(
     track: AudioTrack,
     isSelected: Boolean,
     onClick: () -> Unit,
-    externalAudioSourceName: String? = null,
     externalAudioLanguage: String? = null,
 ) {
     val tokens = MaterialTheme.nuvio
@@ -709,7 +701,9 @@ private fun AudioTrackRow(
     val languageCode = track.language?.takeIf { it.isNotBlank() && it != "und" }
         ?: externalAudioLanguage?.takeIf { it.isNotBlank() && track.isExternal }
     val languageLabel = languageCode?.let { languageLabelForCode(it) }
-    val heading = audioTrackRowHeading(track, languageLabel, externalAudioSourceName)
+    val heading = audioTrackRowHeading(track, languageLabel)
+    // The heading of a dub already names its language, so the extra line would repeat it.
+    val secondaryLanguageLabel = if (track.isExternal) null else languageLabel
     val details = audioTrackDetailsLine(track)
 
     Row(
@@ -733,7 +727,7 @@ private fun AudioTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            languageLabel?.let { language ->
+            secondaryLanguageLabel?.let { language ->
                 Text(
                     text = language,
                     color = secondaryColor,

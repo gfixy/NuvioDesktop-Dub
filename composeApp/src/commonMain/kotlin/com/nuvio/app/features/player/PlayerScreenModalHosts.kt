@@ -45,7 +45,6 @@ internal fun PlayerScreenModalHosts(
     onDubSearchChanged: (Boolean) -> Unit,
     dubAutoSyncEnabled: Boolean,
     onDubAutoSyncChanged: (Boolean) -> Unit,
-    externalAudioSourceName: String?,
     externalAudioLanguage: String?,
     showSubtitleModal: Boolean,
     subtitleTracks: List<SubtitleTrack>,
@@ -164,7 +163,6 @@ internal fun PlayerScreenModalHosts(
         onDubSearchChanged = onDubSearchChanged,
         dubAutoSyncEnabled = dubAutoSyncEnabled,
         onDubAutoSyncChanged = onDubAutoSyncChanged,
-        externalAudioSourceName = externalAudioSourceName,
         externalAudioLanguage = externalAudioLanguage,
     )
 
