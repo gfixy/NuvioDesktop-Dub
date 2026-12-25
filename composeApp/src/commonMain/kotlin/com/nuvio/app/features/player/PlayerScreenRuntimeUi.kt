@@ -2310,6 +2310,9 @@ private fun BoxScope.RenderPlaybackOverlays(
 
 @Composable
 private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
+    val dubLanguageForControls = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+        ?: normalizeLanguageCode(playerSettingsUiState.subtitleTranslationLanguage)
+        ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
     PlayerChaptersPanel(
         visible = showChaptersPanel && chapters.isNotEmpty(),
         chapters = chapters,
@@ -2363,6 +2366,34 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         showNightMode = playerController?.supportsNightMode == true,
         nightMode = playerSettingsUiState.nightMode,
         onNightModeChanged = { mode -> setNightMode(mode) },
+        showDubControls = !playerSettingsUiState.externalPlayerEnabled,
+        dubLanguageLabel = languageLabelForCode(dubLanguageForControls),
+        dubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
+        onDubSearchChanged = { enabled ->
+            if (enabled) {
+                PlayerSettingsRepository.setAutoDubLanguage(dubLanguageForControls)
+                playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = dubLanguageForControls)
+                autoDubAttemptedKey = null
+                startAutoDubIfNeeded()
+            } else {
+                autoDubJob?.cancel()
+                autoDubJob = null
+                PlayerSettingsRepository.setAutoDubLanguage(null)
+                playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = null)
+            }
+        },
+        dubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
+        onDubAutoSyncChanged = { enabled ->
+            PlayerSettingsRepository.setAudioSourceAutoSyncEnabled(enabled)
+            playerSettingsUiState = playerSettingsUiState.copy(audioSourceAutoSyncEnabled = enabled)
+            if (enabled) startAudioSourceAutoSyncIfNeeded()
+        },
+        externalAudioSourceName = activeAudioSourceStream?.addonName?.takeIf { it.isNotBlank() }
+            ?: activeAudioSourceStream?.streamLabel,
+        externalAudioLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+            ?: activeAudioSourceStream?.let { stream ->
+                audioTracks.firstOrNull { it.isExternal && it.language != null }?.language
+            },
         showSubtitleModal = showSubtitleModal,
         subtitleTracks = availableSubtitleTracks,
         selectedSubtitleIndex = activeSubtitleIndex,

@@ -17,7 +17,78 @@ data class AudioTrack(
     val language: String? = null,
     val isSelected: Boolean = false,
     val isExternal: Boolean = false,
+    /** Codec name for the details line, such as "E-AC-3 JOC" or "AAC". */
+    val codec: String? = null,
+    /** Channel layout for the details line, such as "5.1" or "Stereo". */
+    val channelLayout: String? = null,
+    val channelCount: Int? = null,
+    val sampleRateHz: Int? = null,
 )
+
+/** Turns a codec tag, mime type or decoder name into the short name shown in the audio list. */
+internal fun audioCodecDisplayName(raw: String?): String? {
+    val value = raw?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+    return when {
+        value.contains("eac3") || value.contains("e-ac-3") || value.contains("ec-3") ->
+            if (value.contains("joc") || value.contains("atmos")) "E-AC-3 JOC" else "E-AC-3"
+        value.contains("truehd") || value.contains("true hd") -> "TrueHD"
+        value.contains("ac3") || value.contains("ac-3") -> "AC-3"
+        value.contains("dts-hd") || value.contains("dtshd") || value.contains("dts hd") -> "DTS-HD"
+        value.contains("dts") || value == "dca" -> "DTS"
+        value.contains("aac") || value.contains("mp4a") -> "AAC"
+        value.contains("mp3") || value.contains("mpeg audio") -> "MP3"
+        value.contains("mp2") -> "MP2"
+        value.contains("opus") -> "Opus"
+        value.contains("vorbis") -> "Vorbis"
+        value.contains("flac") -> "FLAC"
+        value.contains("alac") -> "ALAC"
+        value.contains("pcm") || value.contains("wav") -> "WAV"
+        else -> raw.trim()
+    }
+}
+
+internal fun audioChannelLayoutName(layout: String?, channelCount: Int?): String? {
+    val normalized = layout?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("unknown", ignoreCase = true) }
+    if (normalized != null) {
+        return when (normalized.lowercase()) {
+            "mono" -> "Mono"
+            "stereo" -> "Stereo"
+            else -> normalized
+        }
+    }
+    return when (channelCount) {
+        1 -> "Mono"
+        2 -> "Stereo"
+        6 -> "5.1"
+        8 -> "7.1"
+        else -> channelCount?.takeIf { it > 0 }?.let { "${it}ch" }
+    }
+}
+
+internal fun audioSampleRateLabel(sampleRateHz: Int?): String? {
+    val hz = sampleRateHz?.takeIf { it > 0 } ?: return null
+    val khzTenths = (hz + 50) / 100
+    val whole = khzTenths / 10
+    val fraction = khzTenths % 10
+    return if (fraction == 0) "$whole kHz" else "$whole.$fraction kHz"
+}
+
+/** Format details shown under the language, such as "E-AC-3 JOC | 6 ch | 48 kHz". */
+internal fun audioTrackDetailsLine(track: AudioTrack): String? {
+    val parts = buildList {
+        track.codec?.takeIf { it.isNotBlank() }?.let(::add)
+        track.channelCount?.takeIf { it > 0 }?.let { add("$it ch") }
+        audioSampleRateLabel(track.sampleRateHz)?.let(::add)
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" | ")
+}
+
+/** The codec and layout suffix of a track heading, such as "E-AC-3 JOC 5.1". */
+internal fun audioTrackFormatSummary(track: AudioTrack): String? =
+    listOfNotNull(
+        track.codec?.takeIf { it.isNotBlank() },
+        audioChannelLayoutName(track.channelLayout, track.channelCount),
+    ).takeIf { it.isNotEmpty() }?.joinToString(" ")
 
 data class SubtitleTrack(
     val index: Int,

@@ -25,8 +25,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -34,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +52,9 @@ import nuvio.composeapp.generated.resources.compose_player_center_mix
 import nuvio.composeapp.generated.resources.compose_player_night_mode
 import nuvio.composeapp.generated.resources.compose_player_no_audio_tracks_available
 import nuvio.composeapp.generated.resources.compose_player_reset
+import nuvio.composeapp.generated.resources.player_audio_dub_auto_sync
+import nuvio.composeapp.generated.resources.player_audio_dub_label
+import nuvio.composeapp.generated.resources.player_audio_search_dub
 import nuvio.composeapp.generated.resources.settings_playback_night_mode_light
 import nuvio.composeapp.generated.resources.settings_playback_night_mode_medium
 import nuvio.composeapp.generated.resources.settings_playback_night_mode_off
@@ -81,6 +89,14 @@ fun AudioTrackModal(
     showNightMode: Boolean = false,
     nightMode: NightMode = NightMode.OFF,
     onNightModeChanged: (NightMode) -> Unit = {},
+    showDubControls: Boolean = false,
+    dubLanguageLabel: String? = null,
+    dubSearchEnabled: Boolean = false,
+    onDubSearchChanged: (Boolean) -> Unit = {},
+    dubAutoSyncEnabled: Boolean = false,
+    onDubAutoSyncChanged: (Boolean) -> Unit = {},
+    externalAudioSourceName: String? = null,
+    externalAudioLanguage: String? = null,
 ) {
     PlayerOverlayScaffold(
         visible = visible,
@@ -129,6 +145,18 @@ fun AudioTrackModal(
                 }
             }
 
+            val dubControls: @Composable () -> Unit = {
+                if (showDubControls) {
+                    DubControlsSection(
+                        dubLanguageLabel = dubLanguageLabel,
+                        dubSearchEnabled = dubSearchEnabled,
+                        onDubSearchChanged = onDubSearchChanged,
+                        dubAutoSyncEnabled = dubAutoSyncEnabled,
+                        onDubAutoSyncChanged = onDubAutoSyncChanged,
+                    )
+                }
+            }
+
             val tracksColumn: @Composable (Modifier) -> Unit = { columnModifier ->
                 Column(
                     modifier = columnModifier,
@@ -151,10 +179,13 @@ fun AudioTrackModal(
                                     track = track,
                                     isSelected = track.index == selectedIndex,
                                     onClick = { onTrackSelected(track.index) },
+                                    externalAudioSourceName = externalAudioSourceName,
+                                    externalAudioLanguage = externalAudioLanguage,
                                 )
                             }
                         }
                     }
+                    dubControls()
                 }
             }
 
@@ -212,11 +243,14 @@ fun AudioTrackModal(
                                         track = track,
                                         isSelected = track.index == selectedIndex,
                                         onClick = { onTrackSelected(track.index) },
+                                        externalAudioSourceName = externalAudioSourceName,
+                                        externalAudioLanguage = externalAudioLanguage,
                                     )
                                 }
                             }
                         }
                     }
+                    dubControls()
                     adjustments()
                 }
             }
@@ -462,10 +496,117 @@ private fun formatAudioDelay(delayMs: Int): String {
 }
 
 @Composable
+private fun DubControlsSection(
+    dubLanguageLabel: String?,
+    dubSearchEnabled: Boolean,
+    onDubSearchChanged: (Boolean) -> Unit,
+    dubAutoSyncEnabled: Boolean,
+    onDubAutoSyncChanged: (Boolean) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (!dubLanguageLabel.isNullOrBlank()) {
+            DubSwitchRow(
+                icon = Icons.Rounded.Search,
+                label = stringResource(Res.string.player_audio_search_dub, dubLanguageLabel),
+                checked = dubSearchEnabled,
+                onCheckedChange = onDubSearchChanged,
+            )
+        }
+        DubSwitchRow(
+            icon = Icons.Rounded.Refresh,
+            label = stringResource(Res.string.player_audio_dub_auto_sync),
+            checked = dubAutoSyncEnabled,
+            onCheckedChange = onDubAutoSyncChanged,
+        )
+    }
+}
+
+@Composable
+private fun DubSwitchRow(
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            color = Color.White,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color.White.copy(alpha = 0.36f),
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
+                uncheckedTrackColor = Color.White.copy(alpha = 0.12f),
+                uncheckedBorderColor = Color.Transparent,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun audioTrackRowHeading(
+    track: AudioTrack,
+    languageLabel: String?,
+    externalAudioSourceName: String?,
+): String {
+    val formatSummary = audioTrackFormatSummary(track)
+    if (track.isExternal) {
+        val dubTitle = languageLabel
+            ?.let { stringResource(Res.string.player_audio_dub_label, it) }
+            ?: track.label
+        val base = listOfNotNull(
+            dubTitle,
+            externalAudioSourceName?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        return formatSummary?.let { "$base ($it)" } ?: base
+    }
+    val labelBase = track.label.substringBefore(" (").trim()
+    val looksLikeLanguage = languageLabel != null && (
+        labelBase.isEmpty() ||
+            labelBase.equals(track.language, ignoreCase = true) ||
+            normalizeLanguageCode(labelBase) == normalizeLanguageCode(track.language) ||
+            (labelBase.length <= 3 && labelBase.all { it.isLetter() })
+        )
+    if (!looksLikeLanguage) return track.label
+    val base = languageLabel ?: track.label
+    return formatSummary?.let { "$base ($it)" } ?: base
+}
+
+@Composable
 private fun AudioTrackRow(
     track: AudioTrack,
     isSelected: Boolean,
     onClick: () -> Unit,
+    externalAudioSourceName: String? = null,
+    externalAudioLanguage: String? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val primaryColor = if (isSelected) tokens.colors.onAccent else Color.White
@@ -474,6 +615,16 @@ private fun AudioTrackRow(
     } else {
         Color.White.copy(alpha = 0.72f)
     }
+    val detailColor = if (isSelected) {
+        tokens.colors.onAccent.copy(alpha = 0.68f)
+    } else {
+        Color.White.copy(alpha = 0.56f)
+    }
+    val languageCode = track.language?.takeIf { it.isNotBlank() && it != "und" }
+        ?: externalAudioLanguage?.takeIf { it.isNotBlank() && track.isExternal }
+    val languageLabel = languageCode?.let { languageLabelForCode(it) }
+    val heading = audioTrackRowHeading(track, languageLabel, externalAudioSourceName)
+    val details = audioTrackDetailsLine(track)
 
     Row(
         modifier = Modifier
@@ -487,19 +638,28 @@ private fun AudioTrackRow(
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                text = localizedTrackDisplayName(track.label, track.language, track.index),
+                text = heading,
                 color = primaryColor,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            track.language?.takeIf { it.isNotBlank() && it != "und" }?.let { language ->
+            languageLabel?.let { language ->
                 Text(
-                    text = languageLabelForCode(language),
+                    text = language,
                     color = secondaryColor,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            details?.let { line ->
+                Text(
+                    text = line,
+                    color = detailColor,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

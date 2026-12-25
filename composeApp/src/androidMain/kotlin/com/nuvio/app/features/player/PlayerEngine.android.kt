@@ -2461,6 +2461,10 @@ private class NuvioLibmpvView(
                         label = track.label,
                         language = track.language,
                         isSelected = track.isSelected,
+                        codec = track.codec,
+                        channelLayout = track.channelLayout,
+                        channelCount = track.channelCount,
+                        sampleRateHz = track.sampleRateHz,
                     )
                 }
 
@@ -2785,6 +2789,7 @@ private class NuvioLibmpvView(
                 val label = rawLabel?.takeIf { it.isNotBlank() }
                     ?: languageLabel?.let { runBlocking { getString(it) } }
                     ?: runBlocking { getString(Res.string.compose_player_track_number, index + 1) }
+                val channelCount = node.nodeInt("demux-channel-count")?.takeIf { it > 0 }
                 LibmpvTrack(
                     id = id,
                     label = label,
@@ -2797,6 +2802,13 @@ private class NuvioLibmpvView(
                         hasForcedSelectionFlag = node.nodeBoolean("forced") ?: false,
                     ),
                     formatBadge = if (isSubtitle) subtitleFormatBadgeForCodec(codec) else null,
+                    codec = if (isSubtitle) null else audioCodecDisplayName(
+                        node.nodeString("decoder-desc")?.takeIf { it.contains("joc", ignoreCase = true) || it.contains("atmos", ignoreCase = true) }
+                            ?: codec,
+                    ),
+                    channelLayout = if (isSubtitle) null else audioChannelLayoutName(node.nodeString("demux-channels"), channelCount),
+                    channelCount = if (isSubtitle) null else channelCount,
+                    sampleRateHz = if (isSubtitle) null else node.nodeInt("demux-samplerate")?.takeIf { it > 0 },
                 )
             }
     }
@@ -2809,6 +2821,10 @@ private data class LibmpvTrack(
     val isSelected: Boolean,
     val isForced: Boolean,
     val formatBadge: SubtitleFormatBadge?,
+    val codec: String? = null,
+    val channelLayout: String? = null,
+    val channelCount: Int? = null,
+    val sampleRateHz: Int? = null,
 )
 
 /**
@@ -3301,6 +3317,10 @@ private fun ExoPlayer.extractAudioTracks(context: Context): List<AudioTrack> {
                 label = label,
                 language = format.language,
                 isSelected = group.isSelected,
+                codec = audioCodecDisplayName(format.codecs) ?: audioCodecDisplayName(format.sampleMimeType),
+                channelLayout = audioChannelLayoutName(null, format.channelCount),
+                channelCount = format.channelCount.takeIf { it > 0 },
+                sampleRateHz = format.sampleRate.takeIf { it > 0 },
             )
         )
         idx++

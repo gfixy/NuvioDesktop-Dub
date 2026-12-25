@@ -2422,6 +2422,16 @@ private:
             bool selected = flagProperty((prefix + "/selected").c_str(), false);
             bool forced = flagProperty((prefix + "/forced").c_str(), false);
             std::string label = formatTrackTitle(type, logicalIndex, title, language, codec, decoderDescription, channels, (int)channelCount);
+            std::string displayCodec = codecDisplayName(codec);
+            if (displayCodec.empty()) displayCodec = codecDisplayName(decoderDescription);
+            if (displayCodec == "E-AC-3") {
+                std::string decoderLower = lowerCopy(decoderDescription);
+                if (decoderLower.find("joc") != std::string::npos || decoderLower.find("atmos") != std::string::npos) {
+                    displayCodec = "E-AC-3 JOC";
+                }
+            }
+            std::string channelLayout = type == "audio" ? channelLayoutName(channels, (int)channelCount) : "";
+            long long sampleRate = type == "audio" ? int64Property((prefix + "/demux-samplerate").c_str(), 0) : 0;
 
             if (!first) json << ",";
             first = false;
@@ -2431,6 +2441,10 @@ private:
                  << "\"label\":\"" << jsonEscape(label) << "\","
                  << "\"language\":\"" << jsonEscape(language) << "\","
                  << "\"codec\":\"" << jsonEscape(codec) << "\","
+                 << "\"codecName\":\"" << jsonEscape(displayCodec) << "\","
+                 << "\"channelLayout\":\"" << jsonEscape(channelLayout) << "\","
+                 << "\"channelCount\":" << channelCount << ","
+                 << "\"sampleRate\":" << sampleRate << ","
                  << "\"selected\":" << (selected ? "true" : "false") << ","
                  << "\"forced\":" << (forced ? "true" : "false")
                  << "}";

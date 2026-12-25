@@ -13,6 +13,7 @@ import com.nuvio.app.features.player.PlayerControlSubtitleLanguageItem
 import com.nuvio.app.features.player.PlayerControlSubtitleLanguageOptionItem
 import com.nuvio.app.features.player.PlayerControlSubtitleOptionItem
 import com.nuvio.app.features.player.AudioTrack
+import com.nuvio.app.features.player.audioCodecDisplayName
 import com.nuvio.app.features.player.ParentalWarning
 import com.nuvio.app.features.player.PlayerControlsAction
 import com.nuvio.app.features.player.PlayerControlsState
@@ -1193,6 +1194,10 @@ internal class NativePlayerController(
                 language = track.language.takeUnless(String::isBlank),
                 isSelected = track.selected,
                 isExternal = track.id in externalIds,
+                codec = track.codecName.takeUnless { it.isBlank() } ?: audioCodecDisplayName(track.codec),
+                channelLayout = track.channelLayout.takeUnless { it.isBlank() },
+                channelCount = track.channelCount.takeIf { it > 0 },
+                sampleRateHz = track.sampleRate.takeIf { it > 0 },
             )
         }
     }
@@ -1709,6 +1714,10 @@ private data class NativeMpvTrack(
     val label: String = "",
     val language: String = "",
     val codec: String = "",
+    val codecName: String = "",
+    val channelLayout: String = "",
+    val channelCount: Int = 0,
+    val sampleRate: Int = 0,
     val selected: Boolean = false,
     val forced: Boolean = false,
 )
