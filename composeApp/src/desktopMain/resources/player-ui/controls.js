@@ -101,6 +101,36 @@ const audioTrackList = document.getElementById("audioTrackList");
 const audioSourceTitle = document.getElementById("audioSourceTitle");
 const audioSourceList = document.getElementById("audioSourceList");
 const audioTracksTitle = document.getElementById("audioTracksTitle");
+const audioDubControls = document.getElementById("audioDubControls");
+const audioDubSearchRow = document.getElementById("audioDubSearchRow");
+const audioDubSearchLabel = document.getElementById("audioDubSearchLabel");
+const audioDubSearchToggle = document.getElementById("audioDubSearchToggle");
+const audioDubAutoSyncLabel = document.getElementById("audioDubAutoSyncLabel");
+const audioDubAutoSyncToggle = document.getElementById("audioDubAutoSyncToggle");
+const audioAdjustments = document.getElementById("audioAdjustments");
+const audioDelaySection = document.getElementById("audioDelaySection");
+const audioDelayLabel = document.getElementById("audioDelayLabel");
+const audioDelayMinus = document.getElementById("audioDelayMinus");
+const audioDelayValue = document.getElementById("audioDelayValue");
+const audioDelayPlus = document.getElementById("audioDelayPlus");
+const audioDelayReset = document.getElementById("audioDelayReset");
+const audioDelayHint = document.getElementById("audioDelayHint");
+const audioAmplificationSection = document.getElementById("audioAmplificationSection");
+const audioAmplificationLabel = document.getElementById("audioAmplificationLabel");
+const audioAmplificationMinus = document.getElementById("audioAmplificationMinus");
+const audioAmplificationValue = document.getElementById("audioAmplificationValue");
+const audioAmplificationPlus = document.getElementById("audioAmplificationPlus");
+const audioAmplificationReset = document.getElementById("audioAmplificationReset");
+const audioAmplificationHint = document.getElementById("audioAmplificationHint");
+const audioCenterMixSection = document.getElementById("audioCenterMixSection");
+const audioCenterMixLabel = document.getElementById("audioCenterMixLabel");
+const audioCenterMixMinus = document.getElementById("audioCenterMixMinus");
+const audioCenterMixValue = document.getElementById("audioCenterMixValue");
+const audioCenterMixPlus = document.getElementById("audioCenterMixPlus");
+const audioCenterMixReset = document.getElementById("audioCenterMixReset");
+const audioCenterMixHint = document.getElementById("audioCenterMixHint");
+const audioNightModeButton = document.getElementById("audioNightModeButton");
+const audioKeepButton = document.getElementById("audioKeepButton");
 const subtitleTrackList = document.getElementById("subtitleTrackList");
 const subtitlePanelTitle = document.getElementById("subtitlePanelTitle");
 const subtitleSyncStatus = document.getElementById("subtitleSyncStatus");
@@ -396,6 +426,28 @@ let state = {
   sourceItems: [],
   audioSourceTitle: "Audio source",
   audioSourceDefaultLabel: "Video's own audio",
+  audioDelayMs: 0,
+  showAudioDelay: false,
+  audioAmplificationDb: 0,
+  showAudioAmplification: false,
+  audioKeepBetweenSessions: false,
+  centerMixLevelDb: 0,
+  showCenterMix: false,
+  centerMixAvailable: false,
+  showNightMode: false,
+  showDubControls: false,
+  audioDelayLabel: "Audio Delay",
+  audioAmplificationLabel: "Amplification (PCM)",
+  audioCenterMixLabel: "Downmix",
+  audioDelayRangeHint: "",
+  audioAmplificationRangeHint: "",
+  audioCenterMixHint: "",
+  audioNightModeLabel: "",
+  audioKeepBetweenSessionsLabel: "",
+  audioDubSearchLabel: "",
+  audioDubSearchEnabled: false,
+  audioDubAutoSyncLabel: "",
+  audioDubAutoSyncEnabled: false,
   audioTracksPanelTitle: "Audio Tracks",
   episodeItems: [],
   episodeSeasons: [],
@@ -1315,8 +1367,8 @@ const renderAudioSourceSections = () => {
   sources.forEach(item => {
     const index = Number(item.index) || 0;
     appendAudioSourceRow(audioSourceList, {
-      label: item.label || "Stream",
-      subtitle: String(item.addonName || ""),
+      label: item.audioLabel || item.label || "Stream",
+      subtitle: "",
       selected: Boolean(item.isAudioSource),
       disabled: !item.canBeAudioSource,
       onClick: () => send("selectAudioSource", index),
@@ -1330,9 +1382,80 @@ const renderAudioSourceSections = () => {
   }
 };
 
+const formatSignedDb = value => {
+  const db = Math.round(Number(value) || 0);
+  return db > 0 ? `+${db} dB` : `${db} dB`;
+};
+
+const renderAudioAdjustments = () => {
+  const onLabel = state.onLabel || "On";
+  const offLabel = state.offLabel || "Off";
+  const resetLabel = state.resetLabel || "Reset";
+
+  const showAdjustments = state.showAudioDelay === true || state.showAudioAmplification === true ||
+    state.showCenterMix === true || state.showNightMode === true;
+  audioAdjustments.hidden = !showAdjustments;
+  audioDubControls.hidden = state.showDubControls !== true;
+
+  const dubSearchLabel = String(state.audioDubSearchLabel || "");
+  audioDubSearchRow.hidden = !dubSearchLabel;
+  audioDubSearchLabel.textContent = dubSearchLabel;
+  const dubSearchEnabled = state.audioDubSearchEnabled === true;
+  audioDubSearchToggle.textContent = dubSearchEnabled ? onLabel : offLabel;
+  audioDubSearchToggle.classList.toggle("primary", dubSearchEnabled);
+  audioDubSearchToggle.setAttribute("aria-pressed", dubSearchEnabled ? "true" : "false");
+
+  audioDubAutoSyncLabel.textContent = state.audioDubAutoSyncLabel || "";
+  const dubAutoSyncEnabled = state.audioDubAutoSyncEnabled === true;
+  audioDubAutoSyncToggle.textContent = dubAutoSyncEnabled ? onLabel : offLabel;
+  audioDubAutoSyncToggle.classList.toggle("primary", dubAutoSyncEnabled);
+  audioDubAutoSyncToggle.setAttribute("aria-pressed", dubAutoSyncEnabled ? "true" : "false");
+
+  const showDelay = state.showAudioDelay === true;
+  const showAmplification = state.showAudioAmplification === true;
+  const showCenterMix = state.showCenterMix === true;
+  const showNightMode = state.showNightMode === true;
+  audioDelaySection.hidden = !showDelay;
+  audioAmplificationSection.hidden = !showAmplification;
+  audioCenterMixSection.hidden = !showCenterMix;
+  audioNightModeButton.hidden = !showNightMode;
+  audioKeepButton.hidden = !showAmplification;
+
+  const delayMs = Math.round(Number(state.audioDelayMs) || 0);
+  audioDelayLabel.textContent = state.audioDelayLabel || "Audio Delay";
+  audioDelayValue.textContent = formatDelay(delayMs);
+  audioDelayReset.textContent = resetLabel;
+  audioDelayReset.hidden = delayMs === 0;
+  audioDelayHint.textContent = state.audioDelayRangeHint || "";
+
+  const amplificationDb = Math.round(Number(state.audioAmplificationDb) || 0);
+  audioAmplificationLabel.textContent = state.audioAmplificationLabel || "Amplification (PCM)";
+  audioAmplificationValue.textContent = formatSignedDb(amplificationDb);
+  audioAmplificationReset.textContent = resetLabel;
+  audioAmplificationReset.hidden = amplificationDb === 0;
+  audioAmplificationHint.textContent = state.audioAmplificationRangeHint || "";
+
+  const centerMixDb = Math.round(Number(state.centerMixLevelDb) || 0);
+  const centerMixEnabled = state.centerMixAvailable === true;
+  audioCenterMixLabel.textContent = state.audioCenterMixLabel || "Downmix";
+  audioCenterMixValue.textContent = formatSignedDb(centerMixDb);
+  audioCenterMixReset.textContent = resetLabel;
+  audioCenterMixReset.hidden = !centerMixEnabled || centerMixDb === 0;
+  audioCenterMixHint.textContent = state.audioCenterMixHint || "";
+  audioCenterMixSection.classList.toggle("disabled", !centerMixEnabled);
+  audioCenterMixMinus.disabled = !centerMixEnabled;
+  audioCenterMixPlus.disabled = !centerMixEnabled;
+  audioCenterMixReset.disabled = !centerMixEnabled;
+
+  audioNightModeButton.textContent = state.audioNightModeLabel || "";
+  audioKeepButton.textContent = state.audioKeepBetweenSessionsLabel || "";
+  audioKeepButton.classList.toggle("primary", state.audioKeepBetweenSessions === true);
+};
+
 const renderAudioTrackList = () => {
   audioPanelTitle.textContent = state.audioLabel || state.audioTracksPanelTitle || "Audio";
   renderAudioSourceSections();
+  renderAudioAdjustments();
   audioTrackList.textContent = "";
   const tracks = normalizeTracks(state.audioTracks);
   if (tracks.length === 0) {
@@ -3661,6 +3784,58 @@ subtitleStyleReset.addEventListener("click", event => {
 subtitleTranslateToggle.addEventListener("click", event => {
   event.stopPropagation();
   send("subtitleTranslateToggle", 0);
+});
+audioDubSearchToggle.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioDubSearchToggle", 0);
+});
+audioDubAutoSyncToggle.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioDubAutoSyncToggle", 0);
+});
+audioDelayMinus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioDelayDelta", -25);
+});
+audioDelayPlus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioDelayDelta", 25);
+});
+audioDelayReset.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioDelayReset", 0);
+});
+audioAmplificationMinus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioAmplificationDelta", -1);
+});
+audioAmplificationPlus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioAmplificationDelta", 1);
+});
+audioAmplificationReset.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioAmplificationReset", 0);
+});
+audioCenterMixMinus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioCenterMixDelta", -1);
+});
+audioCenterMixPlus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioCenterMixDelta", 1);
+});
+audioCenterMixReset.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioCenterMixReset", 0);
+});
+audioNightModeButton.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioNightModeCycle", 0);
+});
+audioKeepButton.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioKeepBetweenSessionsToggle", 0);
 });
 subtitleTranslationLanguageButton.addEventListener("click", event => {
   event.stopPropagation();

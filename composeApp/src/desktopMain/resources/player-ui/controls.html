@@ -318,15 +318,67 @@
       <section class="modal-layer player-rail-modal" id="audioModal" aria-label="Audio tracks" hidden>
         <div class="track-panel audio-rail-panel">
           <div class="track-header" id="audioPanelTitle">Audio tracks</div>
-          <div class="audio-groups">
-            <section class="audio-group">
-              <div class="audio-group-title" id="audioSourceTitle">Audio source</div>
-              <div class="track-list" id="audioSourceList"></div>
-            </section>
-            <section class="audio-group">
-              <div class="audio-group-title" id="audioTracksTitle">Audio Tracks</div>
-              <div class="track-list" id="audioTrackList"></div>
-            </section>
+          <div class="audio-panel-columns">
+            <div class="audio-groups">
+              <section class="audio-group">
+                <div class="audio-group-title" id="audioSourceTitle">Audio source</div>
+                <div class="track-list" id="audioSourceList"></div>
+              </section>
+              <section class="audio-group">
+                <div class="audio-group-title" id="audioTracksTitle">Audio Tracks</div>
+                <div class="track-list" id="audioTrackList"></div>
+              </section>
+              <div class="audio-dub-controls" id="audioDubControls" hidden>
+                <div class="audio-toggle-row" id="audioDubSearchRow" hidden>
+                  <span class="audio-toggle-label" id="audioDubSearchLabel"></span>
+                  <button class="panel-button" id="audioDubSearchToggle" type="button">Off</button>
+                </div>
+                <div class="audio-toggle-row" id="audioDubAutoSyncRow">
+                  <span class="audio-toggle-label" id="audioDubAutoSyncLabel"></span>
+                  <button class="panel-button" id="audioDubAutoSyncToggle" type="button">Off</button>
+                </div>
+              </div>
+            </div>
+            <div class="audio-adjustments" id="audioAdjustments">
+              <div class="audio-adjustment" id="audioDelaySection">
+                <span class="style-label" id="audioDelayLabel">Audio Delay</span>
+                <div class="style-control-row">
+                  <div class="stepper">
+                    <button class="round-step" id="audioDelayMinus" type="button">-</button>
+                    <span class="stepper-value" id="audioDelayValue">+0.000s</span>
+                    <button class="round-step" id="audioDelayPlus" type="button">+</button>
+                  </div>
+                  <button class="panel-button" id="audioDelayReset" type="button">Reset</button>
+                </div>
+                <span class="audio-adjustment-hint" id="audioDelayHint"></span>
+              </div>
+              <div class="audio-adjustment" id="audioAmplificationSection">
+                <span class="style-label" id="audioAmplificationLabel">Amplification (PCM)</span>
+                <div class="style-control-row">
+                  <div class="stepper">
+                    <button class="round-step" id="audioAmplificationMinus" type="button">-</button>
+                    <span class="stepper-value" id="audioAmplificationValue">0 dB</span>
+                    <button class="round-step" id="audioAmplificationPlus" type="button">+</button>
+                  </div>
+                  <button class="panel-button" id="audioAmplificationReset" type="button">Reset</button>
+                </div>
+                <span class="audio-adjustment-hint" id="audioAmplificationHint"></span>
+              </div>
+              <div class="audio-adjustment" id="audioCenterMixSection">
+                <span class="style-label" id="audioCenterMixLabel">Downmix</span>
+                <div class="style-control-row">
+                  <div class="stepper">
+                    <button class="round-step" id="audioCenterMixMinus" type="button">-</button>
+                    <span class="stepper-value" id="audioCenterMixValue">0 dB</span>
+                    <button class="round-step" id="audioCenterMixPlus" type="button">+</button>
+                  </div>
+                  <button class="panel-button" id="audioCenterMixReset" type="button">Reset</button>
+                </div>
+                <span class="audio-adjustment-hint" id="audioCenterMixHint"></span>
+              </div>
+              <button class="audio-night-mode-button" id="audioNightModeButton" type="button"></button>
+              <button class="audio-keep-button" id="audioKeepButton" type="button"></button>
+            </div>
           </div>
         </div>
       </section>

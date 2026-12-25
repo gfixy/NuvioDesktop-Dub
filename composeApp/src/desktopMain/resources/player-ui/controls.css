@@ -2261,7 +2261,120 @@ button:disabled {
 }
 
 .audio-rail-panel {
-  width: min(444px, calc(100vw - clamp(56px, 8vw, 104px))) !important;
+  width: min(900px, calc(100vw - clamp(56px, 8vw, 104px))) !important;
+}
+
+.audio-panel-columns {
+  display: flex;
+  align-items: stretch;
+  gap: 28px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.audio-panel-columns .audio-groups {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.audio-adjustments {
+  flex: 0 0 300px;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  padding: 8px 0 20px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .3) transparent;
+}
+
+.audio-adjustments[hidden],
+.audio-adjustment[hidden],
+.audio-toggle-row[hidden],
+.audio-dub-controls[hidden],
+.audio-night-mode-button[hidden],
+.audio-keep-button[hidden],
+.audio-adjustment-hint[hidden],
+.panel-button[hidden] {
+  display: none;
+}
+
+.audio-adjustment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.audio-adjustment-hint {
+  color: rgba(255, 255, 255, .64);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.audio-adjustment.disabled .stepper,
+.audio-adjustment.disabled .style-label {
+  opacity: .5;
+}
+
+.audio-night-mode-button,
+.audio-keep-button {
+  align-self: flex-start;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.audio-keep-button {
+  border-color: transparent;
+  padding-left: 0;
+}
+
+.audio-keep-button.primary {
+  color: var(--theme-focus);
+}
+
+.audio-dub-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+}
+
+.audio-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.audio-toggle-label {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--theme-text-secondary);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+@media (max-width: 899px) {
+  .audio-panel-columns {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .audio-adjustments {
+    flex: 0 0 auto;
+    width: auto;
+  }
 }
 
 .subtitle-rail-panel {
@@ -3681,7 +3794,7 @@ button.action:focus-visible {
   }
 
   .audio-rail-panel {
-    width: min(560px, calc(100vw - clamp(112px, 12vw, 224px))) !important;
+    width: min(960px, calc(100vw - clamp(112px, 12vw, 224px))) !important;
   }
 
   .subtitle-rail-panel {

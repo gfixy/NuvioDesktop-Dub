@@ -91,6 +91,39 @@ internal fun StreamItem.autoDubScore(targetLanguage: String): Int {
     return if (hasDubWord) 15 else 10
 }
 
+/** The language the stream text names for its audio, or null when it names none. */
+internal fun StreamItem.detectedAudioLanguageCode(): String? {
+    val text = listOfNotNull(name, title, description).joinToString(" ").lowercase()
+    if (text.isBlank()) return null
+    if (AutoDubSubtitleMarkers.any { text.contains(it) } && AutoDubMarkers.none { text.contains(it) }) return null
+    return AutoDubLanguageKeywords.keys.firstOrNull { code ->
+        autoDubLanguageKeywords(code).any { text.containsWholeWord(it) }
+    }
+}
+
+/** True when the stream text marks its audio as a dub. */
+internal fun StreamItem.audioTextHasDubMarker(): Boolean =
+    AutoDubMarkers.any { marker ->
+        listOfNotNull(name, title, description).joinToString(" ").lowercase().contains(marker)
+    }
+
+/** Turns the dub search on for the dub language, or off when it is already on. */
+internal fun PlayerScreenRuntime.toggleAutoDubFromControls() {
+    if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null) {
+        autoDubJob?.cancel()
+        autoDubJob = null
+        PlayerSettingsRepository.setAutoDubLanguage(null)
+        playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = null)
+        return
+    }
+    val language = normalizeLanguageCode(playerSettingsUiState.subtitleTranslationLanguage)
+        ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    PlayerSettingsRepository.setAutoDubLanguage(language)
+    playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = language)
+    autoDubAttemptedKey = null
+    startAutoDubIfNeeded()
+}
+
 /**
  * Called from [refreshTracks] when the player has listed the audio tracks. Uses the video's own
  * track when it is in the auto dub language; otherwise picks a matching dub stream of the same

@@ -332,6 +332,28 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             isSelected = normalizeSubtitleTranslationLanguage(option.code) == subtitleTranslationLanguage,
         )
     }
+    val audioDubLanguageForControls = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+        ?: normalizeLanguageCode(playerSettingsUiState.subtitleTranslationLanguage)
+        ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    val audioDelayRangeHint = stringResource(
+        Res.string.player_audio_delay_range_hint,
+        formatAudioRangeSeconds(AUDIO_DELAY_MIN_MS),
+        formatAudioRangeSeconds(AUDIO_DELAY_MAX_MS),
+    )
+    val audioAmplificationRangeHint = stringResource(
+        Res.string.player_audio_range_hint,
+        "$AUDIO_AMPLIFICATION_MIN_DB dB",
+        "$AUDIO_AMPLIFICATION_MAX_DB dB",
+    )
+    val audioCenterMixHint = if (centerMixAvailable) {
+        stringResource(
+            Res.string.player_audio_range_hint,
+            "$CENTER_MIX_LEVEL_MIN_DB dB",
+            "$CENTER_MIX_LEVEL_MAX_DB dB",
+        )
+    } else {
+        stringResource(Res.string.player_audio_center_mix_unavailable)
+    }
     val playerControlsState = PlayerControlsState(
         chapters = controlChapters,
         chapterTitleEnabled = playerSettingsUiState.chapterTitleEnabled,
@@ -426,6 +448,46 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         videoSourceTitle = stringResource(Res.string.player_video_source_title),
         audioSourceDefaultLabel = stringResource(Res.string.player_audio_source_default),
         noAudioTracksLabel = stringResource(Res.string.compose_player_no_audio_tracks_available),
+        audioDelayMs = audioDelayMs,
+        showAudioDelay = playerController?.supportsAudioDelay == true,
+        audioAmplificationDb = audioAmplificationDb,
+        showAudioAmplification = playerController?.supportsAudioAmplification == true || isDesktop,
+        audioKeepBetweenSessions = playerSettingsUiState.persistAudioAmplification,
+        centerMixLevelDb = centerMixLevelDb,
+        showCenterMix = isDesktop || playerController?.supportsAudioAmplification == true,
+        centerMixAvailable = centerMixAvailable,
+        showNightMode = playerController?.supportsNightMode == true || isDesktop,
+        showDubControls = !playerSettingsUiState.externalPlayerEnabled,
+        audioDelayLabel = stringResource(Res.string.compose_player_audio_delay),
+        audioAmplificationLabel = stringResource(Res.string.compose_player_audio_amplification),
+        audioCenterMixLabel = stringResource(
+            Res.string.player_audio_downmix_center_mix,
+            stringResource(Res.string.compose_player_center_mix),
+        ),
+        audioDelayRangeHint = audioDelayRangeHint,
+        audioAmplificationRangeHint = audioAmplificationRangeHint,
+        audioCenterMixHint = audioCenterMixHint,
+        audioNightModeLabel = stringResource(
+            Res.string.player_audio_night_mode_state,
+            nightModeLevelLabel(playerSettingsUiState.nightMode),
+        ),
+        audioKeepBetweenSessionsLabel = stringResource(
+            Res.string.player_audio_keep_between_sessions,
+            stringResource(
+                if (playerSettingsUiState.persistAudioAmplification) {
+                    Res.string.compose_action_on
+                } else {
+                    Res.string.compose_action_off
+                },
+            ),
+        ),
+        audioDubSearchLabel = stringResource(
+            Res.string.player_audio_search_dub,
+            languageLabelForCode(audioDubLanguageForControls),
+        ),
+        audioDubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
+        audioDubAutoSyncLabel = stringResource(Res.string.player_audio_dub_auto_sync),
+        audioDubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
         subtitlesPanelTitle = stringResource(Res.string.compose_player_subtitles),
         subtitleLanguagesLabel = stringResource(Res.string.compose_player_languages),
         subtitleBuiltInTabLabel = stringResource(Res.string.compose_player_built_in),
@@ -1358,6 +1420,30 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
         "subtitleVisibility" -> playerController?.setSubtitleVisible(value != 0.0)
         "subtitleDelayDelta" -> setSubtitleDelay((subtitleDelayMs + value.toInt()).coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS))
         "subtitleDelayReset" -> setSubtitleDelay(0)
+        "audioDelayDelta" -> setAudioDelay(
+            (audioDelayMs + value.toInt()).coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS),
+        )
+        "audioDelayReset" -> setAudioDelay(0)
+        "audioAmplificationDelta" -> setAudioAmplification(
+            (audioAmplificationDb + value.toInt()).coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB),
+        )
+        "audioAmplificationReset" -> setAudioAmplification(AUDIO_AMPLIFICATION_MIN_DB)
+        "audioCenterMixDelta" -> setCenterMixLevel(
+            (centerMixLevelDb + value.toInt()).coerceIn(CENTER_MIX_LEVEL_MIN_DB, CENTER_MIX_LEVEL_MAX_DB),
+        )
+        "audioCenterMixReset" -> setCenterMixLevel(0)
+        "audioNightModeCycle" -> setNightMode(
+            NightMode.entries[(NightMode.entries.indexOf(playerSettingsUiState.nightMode) + 1) % NightMode.entries.size],
+        )
+        "audioKeepBetweenSessionsToggle" ->
+            setKeepAudioAmplification(!playerSettingsUiState.persistAudioAmplification)
+        "audioDubSearchToggle" -> toggleAutoDubFromControls()
+        "audioDubAutoSyncToggle" -> {
+            val enabled = !playerSettingsUiState.audioSourceAutoSyncEnabled
+            PlayerSettingsRepository.setAudioSourceAutoSyncEnabled(enabled)
+            playerSettingsUiState = playerSettingsUiState.copy(audioSourceAutoSyncEnabled = enabled)
+            if (enabled) startAudioSourceAutoSyncIfNeeded()
+        }
         "subtitleAutoSyncCapture" -> captureSubtitleAutoSyncTime()
         "subtitleAutoSyncReload" -> loadSubtitleAutoSyncCues(force = true)
         "subtitleAutoSyncCue" -> {
@@ -1824,9 +1910,26 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
     val showFileSizeBadges = streamBadgeState.showFileSizeBadges
     val showAddonLogo = streamBadgeState.showAddonLogo
     val badgePlacement = streamBadgeState.badgePlacement.name
+    val activeAudioLanguageCode = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+        ?: audioTracks.firstOrNull { it.isExternal && !it.language.isNullOrBlank() }?.language
     return sourceStreamsState.groups.flatMap { group ->
         group.streams.map { stream -> group.addonId to stream }
     }.mapIndexed { index, (filterId, stream) ->
+        val isActiveAudioSource = isActiveAudioSourceStream(stream)
+        val detectedAudioLanguage = stream.detectedAudioLanguageCode()
+        val streamAudioLabel = when {
+            detectedAudioLanguage != null -> {
+                val languageLabel = languageLabelForCode(detectedAudioLanguage)
+                if (stream.audioTextHasDubMarker()) {
+                    stringResource(Res.string.player_audio_dub_label, languageLabel)
+                } else {
+                    languageLabel
+                }
+            }
+            isActiveAudioSource && activeAudioLanguageCode != null ->
+                stringResource(Res.string.player_audio_dub_label, languageLabelForCode(activeAudioLanguageCode))
+            else -> ""
+        }
         PlayerControlSourceItem(
             index = index,
             filterId = filterId,
@@ -1837,7 +1940,7 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
             showAddonLogo = showAddonLogo,
             isCurrent = isCurrentPlayerControlStream(stream),
             isEnabled = stream.isSelectableForPlayback(canResolveDebrid),
-            isAudioSource = isActiveAudioSourceStream(stream),
+            isAudioSource = isActiveAudioSource,
             canBeAudioSource = stream.canBePlayerAudioSource(),
             badges = stream.badges.map {
                 PlayerControlSourceBadgeItem(
@@ -1850,6 +1953,7 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
             },
             formattedSize = if (showFileSizeBadges) formatStreamVideoSize(stream.behaviorHints.videoSize) else "",
             badgePlacement = badgePlacement,
+            audioLabel = streamAudioLabel,
         )
     }
 }
