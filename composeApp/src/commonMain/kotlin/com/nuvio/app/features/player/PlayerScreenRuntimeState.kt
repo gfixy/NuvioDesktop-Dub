@@ -387,6 +387,8 @@ internal class PlayerScreenRuntime(
     var audioDelayMs by mutableStateOf(0)
     var activeAudioSourceHeaders by mutableStateOf<Map<String, String>>(emptyMap())
     var audioAutoSyncJob: Job? = null
+    var autoDubJob: Job? = null
+    var autoDubAttemptedKey by mutableStateOf<String?>(null)
     var audioAutoSyncAppliedDelayMs: Int? = null
     var audioAutoSyncPreviousDelayMs: Int? = null
     var audioOutputKey: String? = null

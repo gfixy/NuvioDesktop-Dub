@@ -97,6 +97,8 @@ internal expect object PlayerSettingsStorage {
     fun saveRememberAudioDelayPerDevice(enabled: Boolean)
     fun loadAudioSourceAutoSyncEnabled(): Boolean?
     fun saveAudioSourceAutoSyncEnabled(enabled: Boolean)
+    fun loadAutoDubLanguage(): String?
+    fun saveAutoDubLanguage(language: String?)
     fun loadAutoTranslateSubtitlesEnabled(): Boolean?
     fun saveAutoTranslateSubtitlesEnabled(enabled: Boolean)
     fun loadSubtitleTranslationLanguage(): String?

@@ -434,6 +434,7 @@
     <string name="player_audio_source_default">Video's own audio</string>
     <string name="player_audio_source_auto_synced">Audio source synced automatically (%1$d ms)</string>
     <string name="player_audio_source_unavailable">This source cannot be used as an audio source.</string>
+    <string name="player_audio_source_auto_selected">Dub source found and loaded: %1$s</string>
     <string name="compose_player_audio_delay">Audio Delay</string>
     <string name="compose_player_audio_amplification">Amplification</string>
     <string name="compose_player_audio_amplification_keep">Keep for next videos</string>
@@ -1435,6 +1436,8 @@
     <string name="settings_playback_remember_audio_delay_description">Restore the audio delay set in the player whenever the same output plays again, such as the phone speaker, wired headphones or each Bluetooth device</string>
     <string name="settings_playback_audio_source_auto_sync">Auto-Sync Picked Audio Source</string>
     <string name="settings_playback_audio_source_auto_sync_description">When a different audio or dub source is picked in the player, compare it with the video and align the audio delay automatically</string>
+    <string name="settings_playback_auto_dub_language">Automatic Dub Language</string>
+    <string name="settings_playback_auto_dub_language_description">Finds the dub audio of this language when playback starts and syncs it to the video automatically. Uses the video’s own audio track when it has one in this language.</string>
     <string name="settings_playback_downmix_section">Downmix</string>
     <string name="settings_playback_downmix">Enable Downmix</string>
     <string name="settings_playback_downmix_description">Mixes surround audio down to the number of channels below with the app’s FFmpeg decoder. Needs the Video decoder priority “Prefer app decoders (FFmpeg)”. Bluetooth output always gets a 2.0 downmix.</string>

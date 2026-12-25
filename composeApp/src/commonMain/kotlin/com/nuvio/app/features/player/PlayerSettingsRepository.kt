@@ -69,6 +69,7 @@ data class PlayerSettingsUiState(
     val chapterTitleEnabled: Boolean = true,
     val rememberAudioDelayPerDevice: Boolean = true,
     val audioSourceAutoSyncEnabled: Boolean = true,
+    val autoDubLanguage: String? = null,
     val autoTranslateSubtitlesEnabled: Boolean = true,
     val subtitleTranslationLanguage: String = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE,
     val persistAudioAmplification: Boolean = false,
@@ -198,6 +199,7 @@ object PlayerSettingsRepository {
     private var chapterTitleEnabled = true
     private var rememberAudioDelayPerDevice = true
     private var audioSourceAutoSyncEnabled = true
+    private var autoDubLanguage: String? = null
     private var autoTranslateSubtitlesEnabled = true
     private var subtitleTranslationLanguage = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
     private var persistAudioAmplification = false
@@ -311,6 +313,7 @@ object PlayerSettingsRepository {
         chapterTitleEnabled = true
         rememberAudioDelayPerDevice = true
         audioSourceAutoSyncEnabled = true
+        autoDubLanguage = null
         autoTranslateSubtitlesEnabled = true
         subtitleTranslationLanguage = DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
         persistAudioAmplification = false
@@ -477,6 +480,7 @@ object PlayerSettingsRepository {
         chapterTitleEnabled = PlayerSettingsStorage.loadChapterTitleEnabled() ?: true
         rememberAudioDelayPerDevice = PlayerSettingsStorage.loadRememberAudioDelayPerDevice() ?: true
         audioSourceAutoSyncEnabled = PlayerSettingsStorage.loadAudioSourceAutoSyncEnabled() ?: true
+        autoDubLanguage = normalizeLanguageCode(PlayerSettingsStorage.loadAutoDubLanguage())
         autoTranslateSubtitlesEnabled = PlayerSettingsStorage.loadAutoTranslateSubtitlesEnabled() ?: true
         subtitleTranslationLanguage =
             normalizeSubtitleTranslationLanguage(PlayerSettingsStorage.loadSubtitleTranslationLanguage())
@@ -940,6 +944,15 @@ object PlayerSettingsRepository {
         audioSourceAutoSyncEnabled = enabled
         publish()
         PlayerSettingsStorage.saveAudioSourceAutoSyncEnabled(enabled)
+    }
+
+    fun setAutoDubLanguage(language: String?) {
+        ensureLoaded()
+        val normalized = normalizeLanguageCode(language)
+        if (autoDubLanguage == normalized) return
+        autoDubLanguage = normalized
+        publish()
+        PlayerSettingsStorage.saveAutoDubLanguage(normalized)
     }
 
     fun setAutoTranslateSubtitlesEnabled(enabled: Boolean) {
@@ -1599,6 +1612,7 @@ object PlayerSettingsRepository {
             chapterTitleEnabled = chapterTitleEnabled,
             rememberAudioDelayPerDevice = rememberAudioDelayPerDevice,
             audioSourceAutoSyncEnabled = audioSourceAutoSyncEnabled,
+            autoDubLanguage = autoDubLanguage,
             autoTranslateSubtitlesEnabled = autoTranslateSubtitlesEnabled,
             subtitleTranslationLanguage = subtitleTranslationLanguage,
             persistAudioAmplification = persistAudioAmplification,

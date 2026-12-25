@@ -66,6 +66,7 @@ actual object PlayerSettingsStorage {
     private const val chapterTitleEnabledKey = "chapter_title_enabled"
     private const val rememberAudioDelayPerDeviceKey = "remember_audio_delay_per_device"
     private const val audioSourceAutoSyncEnabledKey = "audio_source_auto_sync_enabled"
+    private const val autoDubLanguageKey = "auto_dub_language"
     private const val autoTranslateSubtitlesEnabledKey = "auto_translate_subtitles_enabled"
     private const val subtitleTranslationLanguageKey = "subtitle_translation_language"
     private const val persistAudioAmplificationKey = "persist_audio_amplification"
@@ -182,6 +183,7 @@ actual object PlayerSettingsStorage {
         chapterTitleEnabledKey,
         rememberAudioDelayPerDeviceKey,
         audioSourceAutoSyncEnabledKey,
+        autoDubLanguageKey,
         autoTranslateSubtitlesEnabledKey,
         subtitleTranslationLanguageKey,
         persistAudioAmplificationKey,
@@ -496,6 +498,23 @@ actual object PlayerSettingsStorage {
             ?.edit()
             ?.apply {
                 val key = ProfileScopedKey.of(secondaryPreferredAudioLanguageKey)
+                if (language.isNullOrBlank()) {
+                    remove(key)
+                } else {
+                    putString(key, language)
+                }
+            }
+            ?.apply()
+    }
+
+    actual fun loadAutoDubLanguage(): String? =
+        preferences?.getString(ProfileScopedKey.of(autoDubLanguageKey), null)
+
+    actual fun saveAutoDubLanguage(language: String?) {
+        preferences
+            ?.edit()
+            ?.apply {
+                val key = ProfileScopedKey.of(autoDubLanguageKey)
                 if (language.isNullOrBlank()) {
                     remove(key)
                 } else {
@@ -1810,6 +1829,7 @@ actual object PlayerSettingsStorage {
         loadChapterTitleEnabled()?.let { put(chapterTitleEnabledKey, encodeSyncBoolean(it)) }
         loadRememberAudioDelayPerDevice()?.let { put(rememberAudioDelayPerDeviceKey, encodeSyncBoolean(it)) }
         loadAudioSourceAutoSyncEnabled()?.let { put(audioSourceAutoSyncEnabledKey, encodeSyncBoolean(it)) }
+        loadAutoDubLanguage()?.let { put(autoDubLanguageKey, encodeSyncString(it)) }
         loadAutoTranslateSubtitlesEnabled()?.let { put(autoTranslateSubtitlesEnabledKey, encodeSyncBoolean(it)) }
         loadSubtitleTranslationLanguage()?.let { put(subtitleTranslationLanguageKey, encodeSyncString(it)) }
         loadPersistAudioAmplification()?.let { put(persistAudioAmplificationKey, encodeSyncBoolean(it)) }
@@ -1916,6 +1936,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(chapterTitleEnabledKey)?.let(::saveChapterTitleEnabled)
         payload.decodeSyncBoolean(rememberAudioDelayPerDeviceKey)?.let(::saveRememberAudioDelayPerDevice)
         payload.decodeSyncBoolean(audioSourceAutoSyncEnabledKey)?.let(::saveAudioSourceAutoSyncEnabled)
+        payload.decodeSyncString(autoDubLanguageKey)?.let(::saveAutoDubLanguage)
         payload.decodeSyncBoolean(autoTranslateSubtitlesEnabledKey)?.let(::saveAutoTranslateSubtitlesEnabled)
         payload.decodeSyncString(subtitleTranslationLanguageKey)?.let(::saveSubtitleTranslationLanguage)
         payload.decodeSyncBoolean(persistAudioAmplificationKey)?.let(::savePersistAudioAmplification)

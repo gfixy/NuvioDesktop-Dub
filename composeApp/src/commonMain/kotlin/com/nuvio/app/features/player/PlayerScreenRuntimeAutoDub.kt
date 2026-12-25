@@ -1,0 +1,189 @@
+package com.nuvio.app.features.player
+
+import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.features.streams.StreamItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.player_audio_source_auto_selected
+import org.jetbrains.compose.resources.getString
+
+/**
+ * Language names and codes that mark a stream title as audio in that language. Streams carry no
+ * language field, so the add-on's own title and description text is the only source of truth.
+ */
+private val AutoDubLanguageKeywords: Map<String, List<String>> = mapOf(
+    "tr" to listOf("turkish", "türkçe", "turkce", "türk", "turk", "tr"),
+    "en" to listOf("english", "ingilizce", "i̇ngilizce", "eng"),
+    "de" to listOf("german", "deutsch", "almanca"),
+    "fr" to listOf("french", "français", "francais", "fransızca", "fransizca"),
+    "es" to listOf("spanish", "español", "espanol", "ispanyolca"),
+    "it" to listOf("italian", "italiano", "italyanca"),
+    "pt" to listOf("portuguese", "português", "portugues", "portekizce"),
+    "ru" to listOf("russian", "русский", "rusça", "rusca"),
+    "ar" to listOf("arabic", "العربية", "arapça", "arapca"),
+    "ja" to listOf("japanese", "日本語", "japonca"),
+    "ko" to listOf("korean", "한국어", "korece"),
+    "zh" to listOf("chinese", "中文", "çince", "cin"),
+    "hi" to listOf("hindi", "hintçe", "hintce"),
+    "pl" to listOf("polish", "polski", "lehçe", "lehce"),
+    "nl" to listOf("dutch", "nederlands", "hollandaca"),
+    "sv" to listOf("swedish", "svenska", "isveççe", "isvecce"),
+    "no" to listOf("norwegian", "norsk", "norveççe", "norvecce"),
+    "nb" to listOf("norwegian", "norsk", "norveççe", "norvecce"),
+    "da" to listOf("danish", "dansk", "danca"),
+    "fi" to listOf("finnish", "suomi", "fince"),
+    "el" to listOf("greek", "ελληνικά", "yunanca"),
+    "uk" to listOf("ukrainian", "українська", "ukraynaca"),
+    "cs" to listOf("czech", "čeština", "cekce", "çekçe"),
+    "hu" to listOf("hungarian", "magyar", "macarca"),
+    "ro" to listOf("romanian", "română", "romence"),
+    "bg" to listOf("bulgarian", "български", "bulgarca"),
+    "sr" to listOf("serbian", "srpski", "sırpça", "sirpca"),
+    "az" to listOf("azerbaijani", "azərbaycan", "azerbaycanca"),
+    "fa" to listOf("persian", "farsi", "farsça", "farsa"),
+    "id" to listOf("indonesian", "endonezce"),
+    "th" to listOf("thai", "tayca"),
+    "vi" to listOf("vietnamese", "vietnamca"),
+    "he" to listOf("hebrew", "ibranice"),
+    "iw" to listOf("hebrew", "ibranice"),
+)
+
+/** Words that say the audio of a stream is a dub. */
+private val AutoDubMarkers = listOf("dublaj", "dub", "dubbed", "dublado", "doblaje", "дубляж", "синхрон", "multi")
+
+/** Words that say the stream only adds subtitles in that language, not audio. */
+private val AutoDubSubtitleMarkers = listOf("altyazı", "altyazi", "subtitle", "subtitles", "subbed", "hardsub", "vostfr")
+
+internal fun autoDubLanguageKeywords(languageCode: String): List<String> =
+    AutoDubLanguageKeywords[normalizeLanguageCode(languageCode)].orEmpty()
+
+private fun String.containsWholeWord(word: String): Boolean {
+    var from = 0
+    while (true) {
+        val index = indexOf(word, from)
+        if (index < 0) return false
+        val before = if (index > 0) this[index - 1] else null
+        val afterIndex = index + word.length
+        val after = if (afterIndex < length) this[afterIndex] else null
+        val startsClean = before == null || !before.isLetterOrDigit()
+        val endsClean = after == null || !after.isLetterOrDigit()
+        if (startsClean && endsClean) return true
+        from = index + 1
+    }
+}
+
+/**
+ * How well [this] stream can be the dub audio source in [targetLanguage]; 0 when it cannot.
+ * A subtitle-only release is rejected; a release that names the language as a dub scores higher
+ * than one that only names the language.
+ */
+internal fun StreamItem.autoDubScore(targetLanguage: String): Int {
+    if (!canBePlayerAudioSource()) return 0
+    val text = listOfNotNull(name, title, description).joinToString(" ").lowercase()
+    if (text.isBlank()) return 0
+    val keywords = autoDubLanguageKeywords(targetLanguage)
+    if (keywords.isEmpty()) return 0
+    if (keywords.none { text.containsWholeWord(it) }) return 0
+    val hasDubWord = AutoDubMarkers.any { text.contains(it) }
+    val hasSubtitleWord = AutoDubSubtitleMarkers.any { text.contains(it) }
+    if (hasSubtitleWord && !hasDubWord) return 0
+    return if (hasDubWord) 15 else 10
+}
+
+/**
+ * Called from [refreshTracks] when the player has listed the audio tracks. Uses the video's own
+ * track when it is in the auto dub language; otherwise picks a matching dub stream of the same
+ * title as the audio source. Runs once per playback.
+ */
+internal fun PlayerScreenRuntime.startAutoDubIfNeeded() {
+    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) ?: return
+    if (
+        targetLanguage == AudioLanguageOption.DEFAULT ||
+        targetLanguage == AudioLanguageOption.DEVICE ||
+        targetLanguage == AudioLanguageOption.ORIGINAL
+    ) return
+    if (activeSourceAudioUrl != null) return
+    if (audioTracks.isEmpty()) return
+    if (autoDubJob?.isActive == true) return
+    val playbackKey = activePlaybackKey
+    val attemptKey = listOf(
+        targetLanguage,
+        playbackKey.sourceIdentity,
+        playbackKey.videoId.orEmpty(),
+        playbackKey.seasonNumber?.toString().orEmpty(),
+        playbackKey.episodeNumber?.toString().orEmpty(),
+    ).joinToString("|")
+    if (autoDubAttemptedKey == attemptKey) return
+    autoDubAttemptedKey = attemptKey
+
+    val embedded = audioTracks.firstOrNull { audioTrackMatchesLanguage(it, targetLanguage) }
+    if (embedded != null) {
+        if (selectedAudioIndex != embedded.index) {
+            isUserExplicitAudioSelection = true
+            preferredAudioSelectionApplied = true
+            selectedAudioIndex = embedded.index
+            playerController?.selectAudioTrack(embedded.index)
+        }
+        return
+    }
+
+    val videoId = activeVideoId ?: return
+    val requestType = contentType ?: parentMetaType
+    autoDubJob = scope.launch {
+        val candidate = findAutoDubStream(
+            targetLanguage = targetLanguage,
+            type = requestType,
+            videoId = videoId,
+        ) ?: return@launch
+        if (activePlaybackKey != playbackKey) return@launch
+        if (activeSourceAudioUrl != null) return@launch
+        if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != targetLanguage) return@launch
+        selectPlayerAudioSource(candidate)
+        if (activeSourceAudioUrl != null) {
+            NuvioToastController.show(
+                getString(Res.string.player_audio_source_auto_selected, candidate.streamLabel),
+            )
+        }
+    }
+}
+
+private suspend fun PlayerScreenRuntime.findAutoDubStream(
+    targetLanguage: String,
+    type: String,
+    videoId: String,
+): StreamItem? {
+    PlayerStreamsRepository.loadSources(
+        type = type,
+        videoId = videoId,
+        season = activeSeasonNumber,
+        episode = activeEpisodeNumber,
+        parentMetaId = parentMetaId,
+    )
+    val streams = awaitPlayerStreamsForAutoDub()
+    val activeKey = activeStream?.playerSourceIdentityKey()
+    val activeUrl = activeSourceUrl
+    return streams
+        .asSequence()
+        .filter { stream ->
+            val key = stream.playerSourceIdentityKey()
+            (key == null || key != activeKey) && stream.playableDirectUrl != activeUrl
+        }
+        .map { stream -> stream to stream.autoDubScore(targetLanguage) }
+        .filter { (_, score) -> score > 0 }
+        .maxByOrNull { (_, score) -> score }
+        ?.first
+}
+
+private suspend fun PlayerScreenRuntime.awaitPlayerStreamsForAutoDub(): List<StreamItem> {
+    repeat(40) {
+        val state = PlayerStreamsRepository.sourceState.value
+        val streams = state.allStreams
+        if (streams.isNotEmpty()) return streams
+        if (!state.isAnyLoading && (state.groups.isNotEmpty() || state.emptyStateReason != null)) {
+            return streams
+        }
+        delay(300)
+    }
+    return PlayerStreamsRepository.sourceState.value.allStreams
+}

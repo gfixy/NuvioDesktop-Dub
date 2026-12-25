@@ -33,6 +33,7 @@ internal fun PlaybackAudioSettings(
 ) {
     var showPreferredAudioDialog by remember { mutableStateOf(false) }
     var showSecondaryAudioDialog by remember { mutableStateOf(false) }
+    var showAutoDubLanguageDialog by remember { mutableStateOf(false) }
     var showIosAudioOutputDialog by remember { mutableStateOf(false) }
     var showDownmixChannelsDialog by remember { mutableStateOf(false) }
     var showNightModeDialog by remember { mutableStateOf(false) }
@@ -82,6 +83,14 @@ internal fun PlaybackAudioSettings(
                             onClick = { showNightModeDialog = true },
                         )
                     }
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.settings_playback_auto_dub_language),
+                        description = languageLabelForCode(settings.autoDubLanguage),
+                        enabled = !settings.externalPlayerEnabled,
+                        isTablet = isTablet,
+                        onClick = { showAutoDubLanguageDialog = true },
+                    )
                     SettingsGroupDivider(isTablet = isTablet)
                     SettingsSwitchRow(
                         title = stringResource(Res.string.settings_playback_remember_audio_delay),
@@ -215,6 +224,23 @@ internal fun PlaybackAudioSettings(
                 showPreferredAudioDialog = false
             },
             onDismiss = { showPreferredAudioDialog = false },
+        )
+    }
+
+    if (showAutoDubLanguageDialog) {
+        LanguageSelectionDialog(
+            title = stringResource(Res.string.settings_playback_auto_dub_language),
+            options = listOf(
+                LanguageSelectionOption(null, stringResource(Res.string.settings_playback_option_none)),
+            ) + AvailableLanguageOptions.map { option ->
+                LanguageSelectionOption(option.code, stringResource(option.labelRes))
+            },
+            selectedValue = settings.autoDubLanguage,
+            onSelect = { value ->
+                PlayerSettingsRepository.setAutoDubLanguage(value)
+                showAutoDubLanguageDialog = false
+            },
+            onDismiss = { showAutoDubLanguageDialog = false },
         )
     }
 
