@@ -183,6 +183,10 @@ data class PlayerControlAudioState(
     val languageLocale: String = "",
     /** Localized fallback for an audio source or external track that has no name. */
     val sourceUntitledLabel: String = "",
+    /** Localized role suffix for a commentary track row, as the fork shows it. */
+    val roleCommentaryLabel: String = "",
+    /** Localized role suffix for an audio description track row. */
+    val roleAudioDescriptionLabel: String = "",
 )
 
 data class PlayerControlSubtitleTranslationState(

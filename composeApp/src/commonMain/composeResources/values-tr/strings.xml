@@ -374,6 +374,8 @@
     <string name="player_audio_source_auto_selected">Dublaj kaynağı bulundu ve yüklendi: %1$s</string>
     <string name="player_audio_source_untitled">Ses dosyası</string>
     <string name="player_audio_dub_label">%1$s Dublaj</string>
+    <string name="player_audio_role_commentary">Yorum</string>
+    <string name="player_audio_role_audio_description">Sesli Betimleme</string>
     <string name="player_audio_search_dub">%1$s dublaj ara</string>
     <string name="player_audio_dub_auto_sync">Dublajı otomatik senkronla</string>
     <string name="player_audio_range_hint">Aralık: %1$s - %2$s</string>

@@ -175,6 +175,48 @@ internal fun PlayerScreenRuntime.toggleAutoDubFromControls() {
 }
 
 /**
+ * Picks the best embedded dub track in [targetLanguage], the way the fork ranks its default
+ * track: the language must match by tag, name or id (localized names such as "Türkçe" included),
+ * commentary and audio description tracks are skipped, and a track marked as a dub wins over an
+ * unmarked one; then the lossless track, then the one with the most channels.
+ */
+internal fun pickEmbeddedDubTrack(
+    audioTracks: List<AudioTrack>,
+    targetLanguage: String,
+): AudioTrack? {
+    val keywords = autoDubLanguageKeywords(targetLanguage)
+    fun matchesLanguage(track: AudioTrack): Boolean {
+        if (audioTrackMatchesLanguage(track, targetLanguage)) return true
+        val text = listOfNotNull(track.label, track.id).joinToString(" ").lowercase()
+        return keywords.any { text.containsWholeWord(it) }
+    }
+    fun hasDubMarker(track: AudioTrack): Boolean {
+        val text = listOfNotNull(track.label, track.id).joinToString(" ").lowercase()
+        return AutoDubMarkers.any { text.contains(it) }
+    }
+    return audioTracks
+        .filter(::matchesLanguage)
+        .filterNot { it.isCommentaryAudio() }
+        .maxWithOrNull(
+            compareBy<AudioTrack> { track -> if (hasDubMarker(track)) 1 else 0 }
+                .thenBy { it.losslessTier() ?: 0 }
+                .thenBy { it.channelCount ?: 0 },
+        )
+}
+
+/** Resolution class named in a stream's text, higher is better; 0 when it names none. */
+internal fun autoDubStreamQualityRank(text: String): Int {
+    val lower = text.lowercase()
+    return when {
+        lower.containsWholeWord("2160p") || lower.containsWholeWord("4k") || lower.containsWholeWord("uhd") -> 4
+        lower.containsWholeWord("1440p") || lower.containsWholeWord("2k") -> 3
+        lower.containsWholeWord("1080p") -> 2
+        lower.containsWholeWord("720p") -> 1
+        else -> 0
+    }
+}
+
+/**
  * Called from [refreshTracks] when the player has listed the audio tracks. Uses the video's own
  * track when it is in the auto dub language; otherwise picks a matching dub stream of the same
  * title as the audio source. Runs once per playback.
@@ -200,7 +242,7 @@ internal fun PlayerScreenRuntime.startAutoDubIfNeeded() {
     if (autoDubAttemptedKey == attemptKey) return
     autoDubAttemptedKey = attemptKey
 
-    val embedded = audioTracks.firstOrNull { audioTrackMatchesLanguage(it, targetLanguage) }
+    val embedded = pickEmbeddedDubTrack(audioTracks, targetLanguage)
     if (embedded != null) {
         if (selectedAudioIndex != embedded.index) {
             isUserExplicitAudioSelection = true
@@ -246,7 +288,7 @@ private suspend fun PlayerScreenRuntime.findAutoDubStream(
     val streams = awaitPlayerStreamsForAutoDub()
     val activeKey = activeStream?.playerSourceIdentityKey()
     val activeUrl = activeSourceUrl
-    return streams
+    val scored = streams
         .asSequence()
         .filter { stream ->
             val key = stream.playerSourceIdentityKey()
@@ -254,7 +296,25 @@ private suspend fun PlayerScreenRuntime.findAutoDubStream(
         }
         .map { stream -> stream to stream.autoDubScore(targetLanguage) }
         .filter { (_, score) -> score > 0 }
-        .maxByOrNull { (_, score) -> score }
+        .toList()
+    if (scored.isEmpty()) return null
+    // A marked dub still beats an unmarked one; among equal scores the fork's quality order
+    // decides: the higher resolution named in the text, then the bigger file.
+    val topScore = scored.maxOf { it.second }
+    return scored
+        .filter { it.second == topScore }
+        .maxWithOrNull(
+            compareBy<Pair<StreamItem, Int>> { (stream, _) ->
+                autoDubStreamQualityRank(
+                    listOfNotNull(
+                        stream.name,
+                        stream.title,
+                        stream.description,
+                        stream.behaviorHints.filename,
+                    ).joinToString(" "),
+                )
+            }.thenBy { (stream, _) -> stream.behaviorHints.videoSize ?: 0L },
+        )
         ?.first
 }
 

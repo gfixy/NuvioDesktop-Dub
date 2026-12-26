@@ -25,6 +25,41 @@ data class AudioTrack(
     val sampleRateHz: Int? = null,
 )
 
+/** Words that mark an audio track as commentary or audio description, as the fork names them. */
+private val AudioCommentaryHints = listOf("commentary", "comment", "coment", "komment", "yorum")
+private val AudioDescriptionHints = listOf(
+    "descriptive", "description", "audio description", "narration", "narrator", "sesli betimleme",
+)
+
+/** True when the track is a commentary or an audio description, which must never be the dub pick. */
+internal fun AudioTrack.isCommentaryAudio(): Boolean {
+    val text = label.lowercase()
+    return AudioCommentaryHints.any { text.contains(it) } || AudioDescriptionHints.any { text.contains(it) }
+}
+
+/**
+ * Lossless tier of a track: 4 TrueHD, 3 DTS-HD MA, 2 FLAC/ALAC, 1 PCM, or null when the codec or
+ * name does not prove lossless. Mirrors the fork's LosslessAudioTrackDefault.
+ */
+internal fun AudioTrack.losslessTier(): Int? {
+    val code = codec?.trim()?.lowercase().orEmpty()
+    val name = label.trim().lowercase()
+
+    if (code == "truehd" || code == "mlp" || code.contains("truehd") || "truehd" in name || "true hd" in name) return 4
+
+    val nameSaysMa = "dts-hd ma" in name || "dts hd ma" in name || "dtshd ma" in name ||
+        "master audio" in name || Regex("\\bma\\b").containsMatchIn(name)
+    if (code == "dts-hd" || code.contains("dts-hd")) return 3
+    if (code == "dts" && nameSaysMa) return 3
+    if (code.isEmpty() && nameSaysMa && "dts" in name) return 3
+
+    if (code == "flac" || code == "alac" || "flac" in name) return 2
+
+    if (code == "pcm" || code == "wav" || code.startsWith("pcm_") || "lpcm" in name) return 1
+
+    return null
+}
+
 /** Turns a codec tag, mime type or decoder name into the short name shown in the audio list. */
 internal fun audioCodecDisplayName(raw: String?): String? {
     val value = raw?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null

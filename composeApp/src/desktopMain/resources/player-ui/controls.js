@@ -453,6 +453,8 @@ let state = {
   audioExternalLanguage: "",
   audioExternalLabel: "",
   audioSourceUntitledLabel: "",
+  audioRoleCommentaryLabel: "",
+  audioRoleAudioDescriptionLabel: "",
   audioTracksPanelTitle: "Audio Tracks",
   episodeItems: [],
   episodeSeasons: [],
@@ -1501,6 +1503,27 @@ const audioTrackLanguageCode = (track, isExternal) => {
 const activeAudioSourceItem = () =>
   normalizeItems(state.sourceItems).find(item => Boolean(item.isAudioSource)) || null;
 
+const audioCommentaryHints = ["commentary", "comment", "coment", "komment", "yorum"];
+const audioDescriptionHints = [
+  "descriptive", "description", "audio description", "narration", "narrator", "sesli betimleme",
+];
+
+/** Role suffix for a commentary or audio description track, as the fork names it; "" otherwise. */
+const audioTrackRoleLabel = track => {
+  const rawLabel = String((track && track.label) || "").trim();
+  if (!rawLabel) return "";
+  const lower = rawLabel.toLowerCase();
+  if (audioCommentaryHints.some(hint => lower.includes(hint))) {
+    const label = String(state.audioRoleCommentaryLabel || "").trim() || "Commentary";
+    return lower.includes(label.toLowerCase()) ? "" : label;
+  }
+  if (audioDescriptionHints.some(hint => lower.includes(hint))) {
+    const label = String(state.audioRoleAudioDescriptionLabel || "").trim() || "Audio Description";
+    return lower.includes(label.toLowerCase()) ? "" : label;
+  }
+  return "";
+};
+
 const embeddedAudioTrackHeading = track => {
   const languageCode = audioTrackLanguageCode(track, false);
   const languageName = languageCode ? displayLanguageName(languageCode) : "";
@@ -1513,12 +1536,17 @@ const embeddedAudioTrackHeading = track => {
     (labelBase.length <= 3 && /^[a-z]+$/i.test(labelBase))
   );
   const summary = audioTrackFormatSummary(track);
+  let heading;
   if (rawLabel && !looksLikeLanguage) {
-    if (!summary || rawLabel.toLowerCase().includes(summary.toLowerCase())) return rawLabel;
-    return `${rawLabel} (${summary})`;
+    heading = !summary || rawLabel.toLowerCase().includes(summary.toLowerCase())
+      ? rawLabel
+      : `${rawLabel} (${summary})`;
+  } else {
+    const base = languageName || rawLabel || `Track ${Number((track && track.index) || 0) + 1}`;
+    heading = summary ? `${base} (${summary})` : base;
   }
-  const base = languageName || rawLabel || `Track ${Number((track && track.index) || 0) + 1}`;
-  return summary ? `${base} (${summary})` : base;
+  const role = audioTrackRoleLabel(track);
+  return role ? `${heading} · ${role}` : heading;
 };
 
 const externalAudioTrackHeading = track => {

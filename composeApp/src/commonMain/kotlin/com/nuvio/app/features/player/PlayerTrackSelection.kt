@@ -483,12 +483,21 @@ internal fun findPreferredAudioTrackIndex(
     languages: List<String>,
 ): Int {
     for (language in languages) {
-        val index = tracks.indexOfFirst { languageMatchesPreference(it.language, language) }
-        if (index >= 0) return index
-        val byLabel = tracks.indexOfFirst {
+        val direct = tracks.filter { languageMatchesPreference(it.language, language) }
+        val byLabel = tracks.filter {
             normalizeLanguageCode(it.language) == null && audioTrackMatchesLanguage(it, language)
         }
-        if (byLabel >= 0) return byLabel
+        val candidates = (direct + byLabel).distinct()
+        if (candidates.isEmpty()) continue
+        // A commentary or audio description is never the automatic pick while a main track exists.
+        val main = candidates.filterNot { it.isCommentaryAudio() }.ifEmpty { candidates }
+        // Like the fork: the lossless track of the preferred language wins, then the one with
+        // the most channels; ties keep the container order.
+        val best = main.maxWithOrNull(
+            compareBy<AudioTrack> { it.losslessTier() ?: 0 }
+                .thenBy { it.channelCount ?: 0 },
+        )
+        if (best != null) return best.index
     }
     return -1
 }

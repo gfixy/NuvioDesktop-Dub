@@ -437,6 +437,8 @@
     <string name="player_audio_source_auto_selected">Dub source found and loaded: %1$s</string>
     <string name="player_audio_source_untitled">Audio file</string>
     <string name="player_audio_dub_label">%1$s Dub</string>
+    <string name="player_audio_role_commentary">Commentary</string>
+    <string name="player_audio_role_audio_description">Audio Description</string>
     <string name="player_audio_search_dub">Search %1$s dub</string>
     <string name="player_audio_dub_auto_sync">Auto-sync the dub</string>
     <string name="player_audio_range_hint">Range: %1$s - %2$s</string>

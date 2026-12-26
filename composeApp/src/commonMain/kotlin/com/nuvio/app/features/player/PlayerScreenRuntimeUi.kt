@@ -501,6 +501,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             externalLabel = audioExternalLabel,
             languageLocale = Locale.current.toLanguageTag(),
             sourceUntitledLabel = audioSourceUntitledLabel,
+            roleCommentaryLabel = stringResource(Res.string.player_audio_role_commentary),
+            roleAudioDescriptionLabel = stringResource(Res.string.player_audio_role_audio_description),
         ),
         subtitlesPanelTitle = stringResource(Res.string.compose_player_subtitles),
         subtitleLanguagesLabel = stringResource(Res.string.compose_player_languages),
