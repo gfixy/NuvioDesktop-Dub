@@ -80,7 +80,7 @@ private fun String.containsWholeWord(word: String): Boolean {
  */
 internal fun StreamItem.autoDubScore(targetLanguage: String): Int {
     if (!canBePlayerAudioSource()) return 0
-    val text = listOfNotNull(name, title, description).joinToString(" ").lowercase()
+    val text = listOfNotNull(name, title, description, behaviorHints.filename).joinToString(" ").lowercase()
     if (text.isBlank()) return 0
     val keywords = autoDubLanguageKeywords(targetLanguage)
     if (keywords.isEmpty()) return 0
@@ -93,7 +93,7 @@ internal fun StreamItem.autoDubScore(targetLanguage: String): Int {
 
 /** The language the stream text names for its audio, or null when it names none. */
 internal fun StreamItem.detectedAudioLanguageCode(): String? {
-    val text = listOfNotNull(name, title, description).joinToString(" ").lowercase()
+    val text = listOfNotNull(name, title, description, behaviorHints.filename).joinToString(" ").lowercase()
     if (text.isBlank()) return null
     if (AutoDubSubtitleMarkers.any { text.contains(it) } && AutoDubMarkers.none { text.contains(it) }) return null
     return AutoDubLanguageKeywords.keys.firstOrNull { code ->
@@ -104,8 +104,58 @@ internal fun StreamItem.detectedAudioLanguageCode(): String? {
 /** True when the stream text marks its audio as a dub. */
 internal fun StreamItem.audioTextHasDubMarker(): Boolean =
     AutoDubMarkers.any { marker ->
-        listOfNotNull(name, title, description).joinToString(" ").lowercase().contains(marker)
+        listOfNotNull(name, title, description, behaviorHints.filename).joinToString(" ").lowercase().contains(marker)
     }
+
+internal fun StreamItem.audioSourceFallbackLabel(): String {
+    val addon = addonName.trim()
+    fun clean(raw: String?): String {
+        var value = raw.orEmpty().trim()
+        if (value.isBlank()) return ""
+        if (addon.isNotBlank()) {
+            value = value.replace(addon, "", ignoreCase = true)
+        }
+        return value
+            .replace(Regex("\\s+"), " ")
+            .trim(' ', '|', ':', '·', '•', '-', '–', '—', ',')
+    }
+    val filename = behaviorHints.filename
+        ?.substringBefore('?')
+        ?.substringAfterLast('/')
+        ?.substringBeforeLast('.')
+        ?.replace('_', ' ')
+    clean(filename).takeIf { it.isNotBlank() }?.let { return it }
+    clean(streamLabel).takeIf { it.isNotBlank() }?.let { return it }
+    return description
+        ?.lineSequence()
+        ?.map { clean(it) }
+        ?.firstOrNull { it.isNotBlank() }
+        .orEmpty()
+}
+
+/**
+ * The language of the external audio file loaded as the audio source. Uses the selected external
+ * track's own language when mpv reports one, then the dub language setting and the source text.
+ */
+internal fun PlayerScreenRuntime.activeAudioSourceLanguageCode(): String? {
+    fun usableLanguage(raw: String?): String? =
+        normalizeLanguageCode(raw)?.takeUnless { it == "und" || it == "unknown" }
+
+    val selectedExternalLanguage = audioTracks
+        .firstOrNull { it.isExternal && it.isSelected }
+        ?.language
+        ?.let(::usableLanguage)
+    val activeSourceLanguage = activeAudioSourceStream
+        ?.detectedAudioLanguageCode()
+        ?.let(::usableLanguage)
+    val configuredDubLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+        ?.takeUnless { it == "und" || it == "unknown" }
+    val anyExternalLanguage = audioTracks
+        .firstOrNull { it.isExternal }
+        ?.language
+        ?.let(::usableLanguage)
+    return selectedExternalLanguage ?: activeSourceLanguage ?: configuredDubLanguage ?: anyExternalLanguage
+}
 
 /** Turns the dub search on for the dub language, or off when it is already on. */
 internal fun PlayerScreenRuntime.toggleAutoDubFromControls() {

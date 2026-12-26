@@ -129,6 +129,10 @@ internal object NativePlayerBridge {
     external fun setSubtitleVisible(handle: Long, visible: Boolean)
     external fun setSubtitleDelayMs(handle: Long, delayMs: Int)
     external fun setAudioDelayMs(handle: Long, delayMs: Int)
+    external fun setAudioAmplificationDb(handle: Long, db: Int)
+    external fun setCenterMixLevelDb(handle: Long, db: Int)
+    external fun setNightMode(handle: Long, mode: Int)
+    external fun isCenterMixActive(handle: Long): Boolean
     external fun applySubtitleStyle(
         handle: Long,
         textColor: String,

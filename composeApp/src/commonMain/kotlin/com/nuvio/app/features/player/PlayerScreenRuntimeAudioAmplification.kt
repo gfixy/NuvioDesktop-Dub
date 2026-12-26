@@ -2,6 +2,7 @@ package com.nuvio.app.features.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 
 /**
  * Each player session starts without amplification and at the default center mix level, or at the
@@ -25,9 +26,22 @@ internal fun PlayerScreenRuntime.BindAudioAmplificationEffects() {
         playerController?.setCenterMixLevelDb(centerMixLevelDb)
     }
 
-    // The decoder decides whether it downmixes once the audio has started, so ask when the panel opens.
-    LaunchedEffect(showAudioModal, playerController) {
-        if (showAudioModal) centerMixAvailable = playerController?.isCenterMixActive() == true
+    // The decoder decides whether it downmixes once the audio has started or a track is selected,
+    // so ask with a few short retries so mpv's channel count can settle after the switch.
+    val selectedAudioChannelCount = audioTracks.firstOrNull { it.index == selectedAudioIndex }?.channelCount ?: 0
+    LaunchedEffect(
+        showAudioModal,
+        selectedAudioIndex,
+        selectedAudioChannelCount,
+        playerController,
+    ) {
+        val controller = playerController ?: return@LaunchedEffect
+        repeat(6) { attempt ->
+            val active = controller.isCenterMixActive()
+            centerMixAvailable = active
+            if (active) return@LaunchedEffect
+            if (attempt < 5) delay(250)
+        }
     }
 }
 

@@ -435,6 +435,7 @@
     <string name="player_audio_source_auto_synced">Audio source synced automatically (%1$d ms)</string>
     <string name="player_audio_source_unavailable">This source cannot be used as an audio source.</string>
     <string name="player_audio_source_auto_selected">Dub source found and loaded: %1$s</string>
+    <string name="player_audio_source_untitled">Audio file</string>
     <string name="player_audio_dub_label">%1$s Dub</string>
     <string name="player_audio_search_dub">Search %1$s dub</string>
     <string name="player_audio_dub_auto_sync">Auto-sync the dub</string>

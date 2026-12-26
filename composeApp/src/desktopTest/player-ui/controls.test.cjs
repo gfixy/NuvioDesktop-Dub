@@ -319,3 +319,254 @@ test("translated category lists addon subtitles and selects them as translated",
     { type: "selectTranslatedAddonSubtitle", value: 2 },
   ]);
 });
+
+const audioPanelState = {
+  title: "FilmC",
+  audioLabel: "Ses",
+  audioTracksPanelTitle: "Ses Parçaları",
+  audioSourceTitle: "Ses kaynağı",
+  audioSourceDefaultLabel: "Videonun kendi sesi",
+  sourceItems: [
+    {
+      index: 0,
+      label: "FilmC 1080p",
+      subtitle: "",
+      addonName: "Torrentio",
+      isAudioSource: true,
+      canBeAudioSource: true,
+      audioLabel: "Türkçe Dublaj · FilmC",
+      audioLanguage: "Türkçe",
+      formattedSize: "4.2 GB",
+    },
+  ],
+  audioLanguageLocale: "tr-TR",
+  audioExternalLanguage: "tur",
+  audioExternalLabel: "Türkçe Dublaj",
+  audioSourceUntitledLabel: "Ses dosyası",
+  audioTracks: [
+    {
+      index: 0,
+      id: "1",
+      label: "eng (5.1, E-AC-3-JOC)",
+      language: "eng",
+      codec: "eac3",
+      codecName: "E-AC-3 JOC",
+      channelLayout: "5.1",
+      channelCount: 6,
+      sampleRate: 48000,
+      selected: false,
+      external: false,
+    },
+    {
+      index: 1,
+      id: "2",
+      label: "Türkçe Dublaj · FilmC (Stereo, AAC)",
+      language: "tur",
+      codec: "aac",
+      codecName: "AAC",
+      channelLayout: "Stereo",
+      channelCount: 2,
+      sampleRate: 32000,
+      selected: true,
+      external: true,
+    },
+  ],
+  showDubControls: true,
+  audioDubSearchLabel: "Türkçe dublaj ara",
+  audioDubSearchEnabled: false,
+  audioDubAutoSyncLabel: "Dublajı otomatik senkronla",
+  audioDubAutoSyncEnabled: false,
+  showAudioDelay: true,
+  audioDelayLabel: "Ses Gecikmesi",
+  audioDelayRangeHint: "-60.0s - +60.0s",
+  audioDelayMs: 0,
+  showAudioAmplification: true,
+  audioAmplificationLabel: "Yükseltme (PCM)",
+  audioAmplificationRangeHint: "0 dB - 10 dB",
+  audioAmplificationDb: 0,
+  audioKeepBetweenSessions: false,
+  audioKeepBetweenSessionsLabel: "Oturumlar arası koru (Kapalı)",
+  showCenterMix: true,
+  centerMixAvailable: true,
+  audioCenterMixLabel: "Downmix",
+  audioCenterMixHint: "-10 dB - +30 dB",
+  centerMixLevelDb: 0,
+  showNightMode: true,
+  audioNightModeLabel: "Gece modu (Kapalı)",
+  onLabel: "Açık",
+  offLabel: "Kapalı",
+  resetLabel: "Sıfırla",
+};
+
+test("audio panel shows localized embedded track details and names the external dub without the addon", async t => {
+  const page = await player(t);
+  await page.evaluate(state => window.playerControls(state), audioPanelState);
+  await page.click('.action[data-command="audio"]');
+  assert.equal(await page.locator("#audioModal").evaluate(el => el.hidden), false);
+  await controlEvents(page);
+
+  assert.equal(await page.locator("#audioModal .audio-group-title").count(), 2);
+
+  const sources = page.locator("#audioSourceList .audio-track-row");
+  assert.equal(await sources.count(), 2);
+  const defaultSource = sources.nth(0);
+  assert.equal(await defaultSource.locator(".audio-track-name").textContent(), "Videonun kendi sesi");
+  assert.equal(await defaultSource.evaluate(el => el.classList.contains("selected")), false);
+  const dubSource = sources.nth(1);
+  assert.equal(await dubSource.locator(".audio-track-name").textContent(), "Türkçe Dublaj · FilmC · Torrentio");
+  assert.equal(await dubSource.locator(".audio-track-language").textContent(), "Türkçe");
+  assert.equal(await dubSource.locator(".audio-track-details").textContent(), "FilmC 1080p | 4.2 GB");
+  assert.equal(await dubSource.evaluate(el => el.classList.contains("selected")), true);
+  assert.equal(await dubSource.evaluate(el => el.classList.contains("disabled")), false);
+
+  const rows = page.locator("#audioTrackList .audio-track-row");
+  assert.equal(await rows.count(), 2);
+
+  const embedded = rows.nth(0);
+  assert.equal(await embedded.locator(".audio-track-name").textContent(), "İngilizce (E-AC-3-JOC 5.1)");
+  assert.equal(await embedded.locator(".audio-track-language").textContent(), "İngilizce");
+  assert.equal(await embedded.locator(".audio-track-details").textContent(), "E-AC-3-JOC | 6 ch | 48 kHz");
+  assert.equal(await embedded.evaluate(el => el.classList.contains("external")), false);
+
+  const external = rows.nth(1);
+  assert.equal(await external.locator(".audio-track-name").textContent(), "Türkçe Dublaj · FilmC (AAC Stereo)");
+  assert.equal(await external.locator(".audio-track-language").textContent(), "Türkçe");
+  assert.equal(await external.locator(".audio-track-details").textContent(), "AAC | 2 ch | 32 kHz");
+  assert.equal(await external.evaluate(el => el.classList.contains("external")), true);
+  assert.equal(await external.evaluate(el => el.classList.contains("selected")), true);
+  assert.equal((await external.textContent()).includes("Torrentio"), false);
+
+  await defaultSource.click();
+  assert.deepEqual(await controlEvents(page), [
+    { type: "selectAudioSource", value: -1 },
+  ]);
+  await page.evaluate(state => window.playerControls(state), audioPanelState);
+  await page.click('.action[data-command="audio"]');
+  await controlEvents(page);
+
+  await embedded.click();
+  assert.deepEqual(await controlEvents(page), [
+    { type: "selectAudioTrack", value: 1 },
+  ]);
+});
+
+test("audio panel keeps the requested dub switches and audio adjustments", async t => {
+  const page = await player(t);
+  await page.evaluate(state => window.playerControls(state), audioPanelState);
+  await page.click('.action[data-command="audio"]');
+  await controlEvents(page);
+
+  assert.equal(await page.locator("#audioDubControls").evaluate(el => el.hidden), false);
+  assert.equal(await page.locator("#audioDubSearchLabel").textContent(), "Türkçe dublaj ara");
+  assert.equal(await page.locator("#audioDubAutoSyncLabel").textContent(), "Dublajı otomatik senkronla");
+  assert.equal(await page.locator("#audioDelayLabel").textContent(), "Ses Gecikmesi");
+  assert.equal(await page.locator("#audioAmplificationLabel").textContent(), "Yükseltme (PCM)");
+  assert.equal(await page.locator("#audioCenterMixLabel").textContent(), "Downmix");
+  assert.equal(await page.locator("#audioNightModeButton").textContent(), "Gece modu (Kapalı)");
+  assert.equal(await page.locator("#audioKeepButton").textContent(), "Oturumlar arası koru (Kapalı)");
+
+  const searchToggle = page.locator("#audioDubSearchToggle");
+  const autoSyncToggle = page.locator("#audioDubAutoSyncToggle");
+  assert.equal(await searchToggle.getAttribute("role"), "switch");
+  assert.equal(await searchToggle.getAttribute("aria-checked"), "false");
+  assert.equal(await searchToggle.evaluate(el => el.classList.contains("is-on")), false);
+  assert.equal(await searchToggle.locator(".audio-switch").count(), 1);
+  assert.equal(await searchToggle.locator("#audioDubSearchLabel").count(), 1);
+  assert.equal(await page.locator("#audioDubSearchState").textContent(), "Kapalı");
+  assert.equal(await autoSyncToggle.getAttribute("role"), "switch");
+  assert.equal(await autoSyncToggle.getAttribute("aria-checked"), "false");
+  assert.equal(await autoSyncToggle.evaluate(el => el.classList.contains("is-on")), false);
+  assert.equal(await autoSyncToggle.locator(".audio-switch").count(), 1);
+  assert.equal(await page.locator("#audioDubAutoSyncState").textContent(), "Kapalı");
+  assert.equal(await page.locator("#audioDelayValue").textContent(), "0.000s");
+
+  await page.evaluate(() => window.playerControls({
+    audioDubSearchEnabled: true,
+    audioDubAutoSyncEnabled: true,
+    audioAmplificationDb: 1,
+  }));
+  assert.equal(await searchToggle.getAttribute("aria-checked"), "true");
+  assert.equal(await searchToggle.evaluate(el => el.classList.contains("is-on")), true);
+  assert.equal(await searchToggle.locator(".audio-switch").count(), 1);
+  assert.equal(await page.locator("#audioDubSearchState").textContent(), "Açık");
+  assert.equal(await autoSyncToggle.getAttribute("aria-checked"), "true");
+  assert.equal(await autoSyncToggle.evaluate(el => el.classList.contains("is-on")), true);
+  assert.equal(await page.locator("#audioDubAutoSyncState").textContent(), "Açık");
+
+  await searchToggle.click();
+  await autoSyncToggle.click();
+  await page.click("#audioDelayPlus");
+  await page.click("#audioDelayMinus");
+  await page.click("#audioAmplificationPlus");
+  await page.click("#audioAmplificationMinus");
+  await page.click("#audioCenterMixPlus");
+  await page.click("#audioCenterMixMinus");
+  await page.click("#audioNightModeButton");
+  await page.click("#audioKeepButton");
+
+  assert.deepEqual(await controlEvents(page), [
+    { type: "audioDubSearchToggle", value: 0 },
+    { type: "audioDubAutoSyncToggle", value: 0 },
+    { type: "audioDelayDelta", value: 25 },
+    { type: "audioDelayDelta", value: -25 },
+    { type: "audioAmplificationDelta", value: 1 },
+    { type: "audioAmplificationDelta", value: -1 },
+    { type: "audioCenterMixDelta", value: 1 },
+    { type: "audioCenterMixDelta", value: -1 },
+    { type: "audioNightModeCycle", value: 0 },
+    { type: "audioKeepBetweenSessionsToggle", value: 0 },
+  ]);
+});
+
+test("audio adjustment buttons disable at their limits and while center mix is unavailable", async t => {
+  const page = await player(t);
+  await page.evaluate(state => window.playerControls({
+    ...state,
+    audioAmplificationDb: 10,
+    centerMixLevelDb: 30,
+    centerMixAvailable: true,
+    audioDelayMs: 25,
+  }), audioPanelState);
+  await page.click('.action[data-command="audio"]');
+  await controlEvents(page);
+
+  const ampMinus = page.locator("#audioAmplificationMinus");
+  const ampPlus = page.locator("#audioAmplificationPlus");
+  assert.equal(await ampPlus.isDisabled(), true);
+  assert.equal(await ampMinus.isDisabled(), false);
+  assert.equal(await page.locator("#audioCenterMixPlus").isDisabled(), true);
+  assert.equal(await page.locator("#audioCenterMixMinus").isDisabled(), false);
+  assert.equal(await page.locator("#audioDelayValue").textContent(), "+0.025s");
+  assert.equal(await page.locator("#audioDelayReset").isVisible(), true);
+  assert.equal(await page.locator("#audioAmplificationReset").isVisible(), true);
+
+  await ampMinus.click();
+  await page.locator("#audioCenterMixMinus").click();
+  await page.click("#audioDelayReset");
+  assert.deepEqual(await controlEvents(page), [
+    { type: "audioAmplificationDelta", value: -1 },
+    { type: "audioCenterMixDelta", value: -1 },
+    { type: "audioDelayReset", value: 0 },
+  ]);
+
+  await page.evaluate(() => window.playerControls({
+    audioAmplificationDb: 0,
+    centerMixLevelDb: 5,
+    centerMixAvailable: false,
+    audioDelayMs: 0,
+  }));
+  assert.equal(await page.locator("#audioAmplificationMinus").isDisabled(), true);
+  assert.equal(await page.locator("#audioAmplificationPlus").isDisabled(), false);
+  assert.equal(await page.locator("#audioAmplificationReset").isVisible(), false);
+  assert.equal(await page.locator("#audioDelayReset").isVisible(), false);
+  assert.equal(await page.locator("#audioCenterMixSection").evaluate(el => el.classList.contains("disabled")), true);
+  assert.equal(await page.locator("#audioCenterMixMinus").isDisabled(), true);
+  assert.equal(await page.locator("#audioCenterMixPlus").isDisabled(), true);
+  assert.equal(await page.locator("#audioCenterMixReset").isDisabled(), true);
+  assert.equal(await page.locator("#audioCenterMixReset").isVisible(), false);
+
+  await page.locator("#audioCenterMixMinus").evaluate(el => el.click());
+  await page.locator("#audioCenterMixPlus").evaluate(el => el.click());
+  await ampMinus.evaluate(el => el.click());
+  assert.deepEqual(await controlEvents(page), []);
+});

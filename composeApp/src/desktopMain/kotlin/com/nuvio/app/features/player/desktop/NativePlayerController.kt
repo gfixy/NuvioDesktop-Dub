@@ -35,6 +35,11 @@ import com.nuvio.app.features.player.PlayerResizeMode
 import com.nuvio.app.features.player.SUBTITLE_DELAY_MAX_MS
 import com.nuvio.app.features.player.findPreferredAudioTrackIndex
 import com.nuvio.app.features.player.SUBTITLE_DELAY_MIN_MS
+import com.nuvio.app.features.player.AUDIO_AMPLIFICATION_MAX_DB
+import com.nuvio.app.features.player.AUDIO_AMPLIFICATION_MIN_DB
+import com.nuvio.app.features.player.CENTER_MIX_LEVEL_MAX_DB
+import com.nuvio.app.features.player.CENTER_MIX_LEVEL_MIN_DB
+import com.nuvio.app.features.player.NightMode
 import com.nuvio.app.features.player.AUDIO_DELAY_MAX_MS
 import com.nuvio.app.features.player.AUDIO_DELAY_MIN_MS
 import com.nuvio.app.features.player.SubtitleColorSwatches
@@ -139,6 +144,9 @@ internal class NativePlayerController(
     private var currentVolumeLevel = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
     private var pendingSubtitleDelayMs: Int? = null
     private var pendingAudioDelayMs: Int? = null
+    private var pendingAudioAmplificationDb: Int? = null
+    private var pendingCenterMixLevelDb: Int? = null
+    private var pendingNightMode: NightMode? = null
     private var activeExternalSubtitleUrl: String? = null
     @Volatile
     private var activeEmbeddedSubtitleKey: String? = null
@@ -1193,7 +1201,7 @@ internal class NativePlayerController(
                 label = track.label,
                 language = track.language.takeUnless(String::isBlank),
                 isSelected = track.selected,
-                isExternal = track.id in externalIds,
+                isExternal = track.external || track.id in externalIds,
                 codec = track.codecName.takeUnless { it.isBlank() } ?: audioCodecDisplayName(track.codec),
                 channelLayout = track.channelLayout.takeUnless { it.isBlank() },
                 channelCount = track.channelCount.takeIf { it > 0 },
@@ -1631,6 +1639,38 @@ internal class NativePlayerController(
         }
     }
 
+    override val supportsAudioAmplification = true
+
+    override fun setAudioAmplificationDb(db: Int) {
+        val clamped = db.coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
+        pendingAudioAmplificationDb = clamped
+        handle.takeIf { it != 0L }?.let { current ->
+            NativePlayerBridge.setAudioAmplificationDb(current, clamped)
+        }
+    }
+
+    override fun isCenterMixActive(): Boolean {
+        val current = handle.takeIf { it != 0L } ?: return false
+        return NativePlayerBridge.isCenterMixActive(current)
+    }
+
+    override fun setCenterMixLevelDb(db: Int) {
+        val clamped = db.coerceIn(CENTER_MIX_LEVEL_MIN_DB, CENTER_MIX_LEVEL_MAX_DB)
+        pendingCenterMixLevelDb = clamped
+        handle.takeIf { it != 0L }?.let { current ->
+            NativePlayerBridge.setCenterMixLevelDb(current, clamped)
+        }
+    }
+
+    override val supportsNightMode = true
+
+    override fun setNightMode(mode: NightMode) {
+        pendingNightMode = mode
+        handle.takeIf { it != 0L }?.let { current ->
+            NativePlayerBridge.setNightMode(current, mode.ordinal)
+        }
+    }
+
     override val supportsAssStyleCustomization = true
 
     override val rendersAssNatively = true
@@ -1650,6 +1690,15 @@ internal class NativePlayerController(
         }
         pendingAudioDelayMs?.let { delayMs ->
             NativePlayerBridge.setAudioDelayMs(current, delayMs)
+        }
+        pendingAudioAmplificationDb?.let { db ->
+            NativePlayerBridge.setAudioAmplificationDb(current, db)
+        }
+        pendingCenterMixLevelDb?.let { db ->
+            NativePlayerBridge.setCenterMixLevelDb(current, db)
+        }
+        pendingNightMode?.let { mode ->
+            NativePlayerBridge.setNightMode(current, mode.ordinal)
         }
         pendingSubtitleStyle?.let { style ->
             applySubtitleStyle(current, style, pendingUseLibass)
@@ -1720,6 +1769,7 @@ private data class NativeMpvTrack(
     val sampleRate: Int = 0,
     val selected: Boolean = false,
     val forced: Boolean = false,
+    val external: Boolean = false,
 )
 
 private fun resolveTrackId(index: Int, tracks: List<NativeMpvTrack>): Int? =
@@ -2079,47 +2129,47 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         append(',')
         appendJsonField("offLabel", offLabel)
         append(',')
-        appendJsonField("themeAccentColor", themeAccentColor)
+        appendJsonField("themeAccentColor", theme.accentColor)
         append(',')
-        appendJsonArrayField("themeAccentGradientColors", themeAccentGradientColors) { append(it.toJsonString()) }
+        appendJsonArrayField("themeAccentGradientColors", theme.accentGradientColors) { append(it.toJsonString()) }
         append(',')
-        appendJsonField("themeAccentStrongColor", themeAccentStrongColor)
+        appendJsonField("themeAccentStrongColor", theme.accentStrongColor)
         append(',')
-        appendJsonField("themeOnAccentColor", themeOnAccentColor)
+        appendJsonField("themeOnAccentColor", theme.onAccentColor)
         append(',')
-        appendJsonField("themeFocusColor", themeFocusColor)
+        appendJsonField("themeFocusColor", theme.focusColor)
         append(',')
-        appendJsonField("themeSelectedSurfaceColor", themeSelectedSurfaceColor)
+        appendJsonField("themeSelectedSurfaceColor", theme.selectedSurfaceColor)
         append(',')
-        appendJsonField("themeSelectedSurfaceHoverColor", themeSelectedSurfaceHoverColor)
+        appendJsonField("themeSelectedSurfaceHoverColor", theme.selectedSurfaceHoverColor)
         append(',')
-        appendJsonField("themeSelectedRingColor", themeSelectedRingColor)
+        appendJsonField("themeSelectedRingColor", theme.selectedRingColor)
         append(',')
-        appendJsonField("themeTimelineFillColor", themeTimelineFillColor)
+        appendJsonField("themeTimelineFillColor", theme.timelineFillColor)
         append(',')
-        appendJsonField("themeTimelineTrackColor", themeTimelineTrackColor)
+        appendJsonField("themeTimelineTrackColor", theme.timelineTrackColor)
         append(',')
-        appendJsonField("themeBufferingColor", themeBufferingColor)
+        appendJsonField("themeBufferingColor", theme.bufferingColor)
         append(',')
-        appendJsonField("themeBufferingTrackColor", themeBufferingTrackColor)
+        appendJsonField("themeBufferingTrackColor", theme.bufferingTrackColor)
         append(',')
-        appendJsonField("themeControlForegroundColor", themeControlForegroundColor)
+        appendJsonField("themeControlForegroundColor", theme.controlForegroundColor)
         append(',')
-        appendJsonField("themeSurfaceElevatedColor", themeSurfaceElevatedColor)
+        appendJsonField("themeSurfaceElevatedColor", theme.surfaceElevatedColor)
         append(',')
-        appendJsonField("themeSurfaceCardColor", themeSurfaceCardColor)
+        appendJsonField("themeSurfaceCardColor", theme.surfaceCardColor)
         append(',')
-        appendJsonField("themeSurfacePopoverColor", themeSurfacePopoverColor)
+        appendJsonField("themeSurfacePopoverColor", theme.surfacePopoverColor)
         append(',')
-        appendJsonField("themeTextPrimaryColor", themeTextPrimaryColor)
+        appendJsonField("themeTextPrimaryColor", theme.textPrimaryColor)
         append(',')
-        appendJsonField("themeTextSecondaryColor", themeTextSecondaryColor)
+        appendJsonField("themeTextSecondaryColor", theme.textSecondaryColor)
         append(',')
-        appendJsonField("themeTextMutedColor", themeTextMutedColor)
+        appendJsonField("themeTextMutedColor", theme.textMutedColor)
         append(',')
-        appendJsonField("themeBorderDefaultColor", themeBorderDefaultColor)
+        appendJsonField("themeBorderDefaultColor", theme.borderDefaultColor)
         append(',')
-        appendJsonField("themeDangerColor", themeDangerColor)
+        appendJsonField("themeDangerColor", theme.dangerColor)
         append(',')
         appendJsonField("isPlaying", isPlaying)
         append(',')
@@ -2264,49 +2314,57 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         append(',')
         appendJsonField("subtitleDelayMs", subtitleDelayMs)
         append(',')
-        appendJsonField("audioDelayMs", audioDelayMs)
+        appendJsonField("audioDelayMs", audio.delayMs)
         append(',')
-        appendJsonField("showAudioDelay", showAudioDelay)
+        appendJsonField("showAudioDelay", audio.showDelay)
         append(',')
-        appendJsonField("audioAmplificationDb", audioAmplificationDb)
+        appendJsonField("audioAmplificationDb", audio.amplificationDb)
         append(',')
-        appendJsonField("showAudioAmplification", showAudioAmplification)
+        appendJsonField("showAudioAmplification", audio.showAmplification)
         append(',')
-        appendJsonField("audioKeepBetweenSessions", audioKeepBetweenSessions)
+        appendJsonField("audioKeepBetweenSessions", audio.keepBetweenSessions)
         append(',')
-        appendJsonField("centerMixLevelDb", centerMixLevelDb)
+        appendJsonField("centerMixLevelDb", audio.centerMixLevelDb)
         append(',')
-        appendJsonField("showCenterMix", showCenterMix)
+        appendJsonField("showCenterMix", audio.showCenterMix)
         append(',')
-        appendJsonField("centerMixAvailable", centerMixAvailable)
+        appendJsonField("centerMixAvailable", audio.centerMixAvailable)
         append(',')
-        appendJsonField("showNightMode", showNightMode)
+        appendJsonField("showNightMode", audio.showNightMode)
         append(',')
-        appendJsonField("showDubControls", showDubControls)
+        appendJsonField("showDubControls", audio.showDubControls)
         append(',')
-        appendJsonField("audioDelayLabel", audioDelayLabel)
+        appendJsonField("audioDelayLabel", audio.delayLabel)
         append(',')
-        appendJsonField("audioAmplificationLabel", audioAmplificationLabel)
+        appendJsonField("audioAmplificationLabel", audio.amplificationLabel)
         append(',')
-        appendJsonField("audioCenterMixLabel", audioCenterMixLabel)
+        appendJsonField("audioCenterMixLabel", audio.centerMixLabel)
         append(',')
-        appendJsonField("audioDelayRangeHint", audioDelayRangeHint)
+        appendJsonField("audioDelayRangeHint", audio.delayRangeHint)
         append(',')
-        appendJsonField("audioAmplificationRangeHint", audioAmplificationRangeHint)
+        appendJsonField("audioAmplificationRangeHint", audio.amplificationRangeHint)
         append(',')
-        appendJsonField("audioCenterMixHint", audioCenterMixHint)
+        appendJsonField("audioCenterMixHint", audio.centerMixHint)
         append(',')
-        appendJsonField("audioNightModeLabel", audioNightModeLabel)
+        appendJsonField("audioNightModeLabel", audio.nightModeLabel)
         append(',')
-        appendJsonField("audioKeepBetweenSessionsLabel", audioKeepBetweenSessionsLabel)
+        appendJsonField("audioKeepBetweenSessionsLabel", audio.keepBetweenSessionsLabel)
         append(',')
-        appendJsonField("audioDubSearchLabel", audioDubSearchLabel)
+        appendJsonField("audioDubSearchLabel", audio.dubSearchLabel)
         append(',')
-        appendJsonField("audioDubSearchEnabled", audioDubSearchEnabled)
+        appendJsonField("audioDubSearchEnabled", audio.dubSearchEnabled)
         append(',')
-        appendJsonField("audioDubAutoSyncLabel", audioDubAutoSyncLabel)
+        appendJsonField("audioDubAutoSyncLabel", audio.dubAutoSyncLabel)
         append(',')
-        appendJsonField("audioDubAutoSyncEnabled", audioDubAutoSyncEnabled)
+        appendJsonField("audioDubAutoSyncEnabled", audio.dubAutoSyncEnabled)
+        append(',')
+        appendJsonField("audioLanguageLocale", audio.languageLocale)
+        append(',')
+        appendJsonField("audioExternalLanguage", audio.externalLanguage)
+        append(',')
+        appendJsonField("audioExternalLabel", audio.externalLabel)
+        append(',')
+        appendJsonField("audioSourceUntitledLabel", audio.sourceUntitledLabel)
         append(',')
         appendJsonField("hasSelectedAddonSubtitle", hasSelectedAddonSubtitle)
         append(',')
@@ -2365,29 +2423,29 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         append(',')
         appendJsonField("subtitleSyncStatusTitle", subtitleSyncStatusTitle)
         append(',')
-        appendJsonField("subtitleTranslateLabel", subtitleTranslateLabel)
+        appendJsonField("subtitleTranslateLabel", subtitleTranslation.translateLabel)
         append(',')
-        appendJsonField("autoTranslateSubtitlesEnabled", autoTranslateSubtitlesEnabled)
+        appendJsonField("autoTranslateSubtitlesEnabled", subtitleTranslation.autoTranslateEnabled)
         append(',')
-        appendJsonField("subtitleTranslationLanguageCode", subtitleTranslationLanguageCode)
+        appendJsonField("subtitleTranslationLanguageCode", subtitleTranslation.languageCode)
         append(',')
-        appendJsonField("subtitleTranslationLanguageLabel", subtitleTranslationLanguageLabel)
+        appendJsonField("subtitleTranslationLanguageLabel", subtitleTranslation.languageLabel)
         append(',')
-        appendJsonField("subtitleTranslationLanguageTitle", subtitleTranslationLanguageTitle)
+        appendJsonField("subtitleTranslationLanguageTitle", subtitleTranslation.languageTitle)
         append(',')
-        appendJsonArrayField("subtitleTranslationLanguageOptions", subtitleTranslationLanguageOptions) {
+        appendJsonArrayField("subtitleTranslationLanguageOptions", subtitleTranslation.languageOptions) {
             appendSubtitleLanguageOptionItemJson(it)
         }
         append(',')
-        appendJsonField("subtitleTranslationActive", subtitleTranslationActive)
+        appendJsonField("subtitleTranslationActive", subtitleTranslation.isActive)
         append(',')
-        appendJsonField("subtitleTranslationProgressPercent", subtitleTranslationProgressPercent)
+        appendJsonField("subtitleTranslationProgressPercent", subtitleTranslation.progressPercent)
         append(',')
-        appendJsonField("subtitleTranslationCompleted", subtitleTranslationCompleted)
+        appendJsonField("subtitleTranslationCompleted", subtitleTranslation.completed)
         append(',')
-        appendJsonField("subtitleTranslatingLabel", subtitleTranslatingLabel)
+        appendJsonField("subtitleTranslatingLabel", subtitleTranslation.translatingLabel)
         append(',')
-        appendJsonField("subtitleTranslatedCategoryLabel", subtitleTranslatedCategoryLabel)
+        appendJsonField("subtitleTranslatedCategoryLabel", subtitleTranslation.translatedCategoryLabel)
         append(',')
         appendJsonField("streamInfoLabel", streamInfoLabel)
         append(',')
@@ -2522,6 +2580,10 @@ private fun StringBuilder.appendSourceItemJson(item: PlayerControlSourceItem) {
     appendJsonField("formattedSize", item.formattedSize)
     append(',')
     appendJsonField("badgePlacement", item.badgePlacement)
+    append(',')
+    appendJsonField("audioLabel", item.audioLabel)
+    append(',')
+    appendJsonField("audioLanguage", item.audioLanguage)
     append(',')
     appendJsonArrayField("badges", item.badges) { badge ->
         append('{')

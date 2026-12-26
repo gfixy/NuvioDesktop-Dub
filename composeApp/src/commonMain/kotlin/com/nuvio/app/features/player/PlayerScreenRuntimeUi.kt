@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.intl.Locale
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.AppPresenceState
@@ -354,6 +355,13 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     } else {
         stringResource(Res.string.player_audio_center_mix_unavailable)
     }
+    val activeAudioSourceLanguage = activeAudioSourceLanguageCode()
+    val audioSourceUntitledLabel = stringResource(Res.string.player_audio_source_untitled)
+    val audioSourceContentTitle = title.trim().takeIf { it.isNotBlank() }
+        ?: activeAudioSourceStream?.audioSourceFallbackLabel()?.takeIf { it.isNotBlank() }
+    val audioExternalLabel = activeAudioSourceLanguage?.let { languageCode ->
+        stringResource(Res.string.player_audio_dub_label, languageLabelForCode(languageCode))
+    } ?: audioSourceContentTitle ?: audioSourceUntitledLabel
     val playerControlsState = PlayerControlsState(
         chapters = controlChapters,
         chapterTitleEnabled = playerSettingsUiState.chapterTitleEnabled,
@@ -448,46 +456,52 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         videoSourceTitle = stringResource(Res.string.player_video_source_title),
         audioSourceDefaultLabel = stringResource(Res.string.player_audio_source_default),
         noAudioTracksLabel = stringResource(Res.string.compose_player_no_audio_tracks_available),
-        audioDelayMs = audioDelayMs,
-        showAudioDelay = playerController?.supportsAudioDelay == true,
-        audioAmplificationDb = audioAmplificationDb,
-        showAudioAmplification = playerController?.supportsAudioAmplification == true || isDesktop,
-        audioKeepBetweenSessions = playerSettingsUiState.persistAudioAmplification,
-        centerMixLevelDb = centerMixLevelDb,
-        showCenterMix = isDesktop || playerController?.supportsAudioAmplification == true,
-        centerMixAvailable = centerMixAvailable,
-        showNightMode = playerController?.supportsNightMode == true || isDesktop,
-        showDubControls = !playerSettingsUiState.externalPlayerEnabled,
-        audioDelayLabel = stringResource(Res.string.compose_player_audio_delay),
-        audioAmplificationLabel = stringResource(Res.string.compose_player_audio_amplification),
-        audioCenterMixLabel = stringResource(
-            Res.string.player_audio_downmix_center_mix,
-            stringResource(Res.string.compose_player_center_mix),
-        ),
-        audioDelayRangeHint = audioDelayRangeHint,
-        audioAmplificationRangeHint = audioAmplificationRangeHint,
-        audioCenterMixHint = audioCenterMixHint,
-        audioNightModeLabel = stringResource(
-            Res.string.player_audio_night_mode_state,
-            nightModeLevelLabel(playerSettingsUiState.nightMode),
-        ),
-        audioKeepBetweenSessionsLabel = stringResource(
-            Res.string.player_audio_keep_between_sessions,
-            stringResource(
-                if (playerSettingsUiState.persistAudioAmplification) {
-                    Res.string.compose_action_on
-                } else {
-                    Res.string.compose_action_off
-                },
+        audio = PlayerControlAudioState(
+            delayMs = audioDelayMs,
+            showDelay = playerController?.supportsAudioDelay == true,
+            amplificationDb = audioAmplificationDb,
+            showAmplification = playerController?.supportsAudioAmplification == true || isDesktop,
+            keepBetweenSessions = playerSettingsUiState.persistAudioAmplification,
+            centerMixLevelDb = centerMixLevelDb,
+            showCenterMix = isDesktop || playerController?.supportsAudioAmplification == true,
+            centerMixAvailable = centerMixAvailable,
+            showNightMode = playerController?.supportsNightMode == true || isDesktop,
+            showDubControls = !playerSettingsUiState.externalPlayerEnabled,
+            delayLabel = stringResource(Res.string.compose_player_audio_delay),
+            amplificationLabel = stringResource(Res.string.compose_player_audio_amplification),
+            centerMixLabel = stringResource(
+                Res.string.player_audio_downmix_center_mix,
+                stringResource(Res.string.compose_player_center_mix),
             ),
+            delayRangeHint = audioDelayRangeHint,
+            amplificationRangeHint = audioAmplificationRangeHint,
+            centerMixHint = audioCenterMixHint,
+            nightModeLabel = stringResource(
+                Res.string.player_audio_night_mode_state,
+                nightModeLevelLabel(playerSettingsUiState.nightMode),
+            ),
+            keepBetweenSessionsLabel = stringResource(
+                Res.string.player_audio_keep_between_sessions,
+                stringResource(
+                    if (playerSettingsUiState.persistAudioAmplification) {
+                        Res.string.compose_action_on
+                    } else {
+                        Res.string.compose_action_off
+                    },
+                ),
+            ),
+            dubSearchLabel = stringResource(
+                Res.string.player_audio_search_dub,
+                languageLabelForCode(audioDubLanguageForControls),
+            ),
+            dubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
+            dubAutoSyncLabel = stringResource(Res.string.player_audio_dub_auto_sync),
+            dubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
+            externalLanguage = activeAudioSourceLanguage.orEmpty(),
+            externalLabel = audioExternalLabel,
+            languageLocale = Locale.current.toLanguageTag(),
+            sourceUntitledLabel = audioSourceUntitledLabel,
         ),
-        audioDubSearchLabel = stringResource(
-            Res.string.player_audio_search_dub,
-            languageLabelForCode(audioDubLanguageForControls),
-        ),
-        audioDubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
-        audioDubAutoSyncLabel = stringResource(Res.string.player_audio_dub_auto_sync),
-        audioDubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
         subtitlesPanelTitle = stringResource(Res.string.compose_player_subtitles),
         subtitleLanguagesLabel = stringResource(Res.string.compose_player_languages),
         subtitleBuiltInTabLabel = stringResource(Res.string.compose_player_built_in),
@@ -528,30 +542,32 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         resetDefaultsLabel = stringResource(Res.string.subtitle_reset_appearance),
         onLabel = stringResource(Res.string.compose_action_on),
         offLabel = stringResource(Res.string.compose_action_off),
-        themeAccentColor = themeColors.accent.toCssColorString(),
-        themeAccentGradientColors = MaterialTheme.themePalette.accentGradient
-            .takeIf { it.size > 1 }
-            .orEmpty()
-            .map { it.toCssColorString() },
-        themeAccentStrongColor = themeColors.accentStrong.toCssColorString(),
-        themeOnAccentColor = themeColors.onAccent.toCssColorString(),
-        themeFocusColor = themeColors.focusRing.toCssColorString(),
-        themeSelectedSurfaceColor = themeColors.accent.copy(alpha = 0.24f).toCssColorString(),
-        themeSelectedSurfaceHoverColor = themeColors.accent.copy(alpha = 0.34f).toCssColorString(),
-        themeSelectedRingColor = themeColors.accent.copy(alpha = 0.35f).toCssColorString(),
-        themeTimelineFillColor = themeColors.playerTimelineFill.toCssColorString(),
-        themeTimelineTrackColor = themeColors.playerTimelineTrack.toCssColorString(),
-        themeBufferingColor = themeColors.playerBuffering.toCssColorString(),
-        themeBufferingTrackColor = themeColors.playerBuffering.copy(alpha = 0.35f).toCssColorString(),
-        themeControlForegroundColor = themeColors.playerControlsForeground.toCssColorString(),
-        themeSurfaceElevatedColor = themeColors.surfaceElevated.toCssColorString(),
-        themeSurfaceCardColor = themeColors.surfaceCard.toCssColorString(),
-        themeSurfacePopoverColor = themeColors.surfacePopover.toCssColorString(),
-        themeTextPrimaryColor = themeColors.textPrimary.toCssColorString(),
-        themeTextSecondaryColor = themeColors.textSecondary.toCssColorString(),
-        themeTextMutedColor = themeColors.textMuted.toCssColorString(),
-        themeBorderDefaultColor = themeColors.borderDefault.toCssColorString(),
-        themeDangerColor = themeColors.danger.toCssColorString(),
+        theme = PlayerControlThemeState(
+            accentColor = themeColors.accent.toCssColorString(),
+            accentGradientColors = MaterialTheme.themePalette.accentGradient
+                .takeIf { it.size > 1 }
+                .orEmpty()
+                .map { it.toCssColorString() },
+            accentStrongColor = themeColors.accentStrong.toCssColorString(),
+            onAccentColor = themeColors.onAccent.toCssColorString(),
+            focusColor = themeColors.focusRing.toCssColorString(),
+            selectedSurfaceColor = themeColors.accent.copy(alpha = 0.24f).toCssColorString(),
+            selectedSurfaceHoverColor = themeColors.accent.copy(alpha = 0.34f).toCssColorString(),
+            selectedRingColor = themeColors.accent.copy(alpha = 0.35f).toCssColorString(),
+            timelineFillColor = themeColors.playerTimelineFill.toCssColorString(),
+            timelineTrackColor = themeColors.playerTimelineTrack.toCssColorString(),
+            bufferingColor = themeColors.playerBuffering.toCssColorString(),
+            bufferingTrackColor = themeColors.playerBuffering.copy(alpha = 0.35f).toCssColorString(),
+            controlForegroundColor = themeColors.playerControlsForeground.toCssColorString(),
+            surfaceElevatedColor = themeColors.surfaceElevated.toCssColorString(),
+            surfaceCardColor = themeColors.surfaceCard.toCssColorString(),
+            surfacePopoverColor = themeColors.surfacePopover.toCssColorString(),
+            textPrimaryColor = themeColors.textPrimary.toCssColorString(),
+            textSecondaryColor = themeColors.textSecondary.toCssColorString(),
+            textMutedColor = themeColors.textMuted.toCssColorString(),
+            borderDefaultColor = themeColors.borderDefault.toCssColorString(),
+            dangerColor = themeColors.danger.toCssColorString(),
+        ),
         isPlaying = playbackSnapshot.isPlaying,
         isLoading = playbackSnapshot.isLoading,
         isLocked = playerControlsLocked,
@@ -607,19 +623,21 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         subtitleAutoSyncCues = playerControlAutoSyncCues,
         subtitleAutoSyncIsLoading = subtitleAutoSyncState.isLoading,
         subtitleAutoSyncErrorMessage = subtitleAutoSyncState.errorMessage.orEmpty(),
-        subtitleTranslateLabel = stringResource(Res.string.settings_playback_subtitle_auto_translate),
-        autoTranslateSubtitlesEnabled = playerSettingsUiState.autoTranslateSubtitlesEnabled,
-        subtitleTranslationLanguageCode = subtitleTranslationLanguage,
-        subtitleTranslationLanguageLabel = subtitleTranslationLanguageLabel,
-        subtitleTranslationLanguageTitle = stringResource(Res.string.settings_playback_subtitle_translation_language),
-        subtitleTranslationLanguageOptions = subtitleTranslationLanguageOptions,
-        subtitleTranslationActive = subtitleTranslationStatus.isTranslating,
-        subtitleTranslationProgressPercent = subtitleTranslationStatus.progressPercent,
-        subtitleTranslationCompleted = subtitleTranslationStatus.completed,
-        subtitleTranslatingLabel = stringResource(Res.string.compose_player_translating_subtitles),
-        subtitleTranslatedCategoryLabel = stringResource(
-            Res.string.subtitle_translated_category_format,
-            subtitleTranslationLanguageLabel,
+        subtitleTranslation = PlayerControlSubtitleTranslationState(
+            translateLabel = stringResource(Res.string.settings_playback_subtitle_auto_translate),
+            autoTranslateEnabled = playerSettingsUiState.autoTranslateSubtitlesEnabled,
+            languageCode = subtitleTranslationLanguage,
+            languageLabel = subtitleTranslationLanguageLabel,
+            languageTitle = stringResource(Res.string.settings_playback_subtitle_translation_language),
+            languageOptions = subtitleTranslationLanguageOptions,
+            isActive = subtitleTranslationStatus.isTranslating,
+            progressPercent = subtitleTranslationStatus.progressPercent,
+            completed = subtitleTranslationStatus.completed,
+            translatingLabel = stringResource(Res.string.compose_player_translating_subtitles),
+            translatedCategoryLabel = stringResource(
+                Res.string.subtitle_translated_category_format,
+                subtitleTranslationLanguageLabel,
+            ),
         ),
         closeModalsToken = playerControlsCloseModalsToken,
         submitIntroSuccessToken = playerControlsSubmitIntroSuccessToken,
@@ -1910,25 +1928,39 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
     val showFileSizeBadges = streamBadgeState.showFileSizeBadges
     val showAddonLogo = streamBadgeState.showAddonLogo
     val badgePlacement = streamBadgeState.badgePlacement.name
-    val activeAudioLanguageCode = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
-        ?: audioTracks.firstOrNull { it.isExternal && !it.language.isNullOrBlank() }?.language
+    val activeAudioLanguageCode = activeAudioSourceLanguageCode()
+    val sourceUntitledLabel = stringResource(Res.string.player_audio_source_untitled)
+    val contentTitle = title.trim().takeIf { it.isNotBlank() }
     return sourceStreamsState.groups.flatMap { group ->
         group.streams.map { stream -> group.addonId to stream }
     }.mapIndexed { index, (filterId, stream) ->
         val isActiveAudioSource = isActiveAudioSourceStream(stream)
         val detectedAudioLanguage = stream.detectedAudioLanguageCode()
-        val streamAudioLabel = when {
-            detectedAudioLanguage != null -> {
-                val languageLabel = languageLabelForCode(detectedAudioLanguage)
-                if (stream.audioTextHasDubMarker()) {
-                    stringResource(Res.string.player_audio_dub_label, languageLabel)
-                } else {
-                    languageLabel
-                }
+        val detectedLanguageCode = normalizeLanguageCode(detectedAudioLanguage)
+        val audioLanguageCode = detectedLanguageCode
+            ?: if (isActiveAudioSource) activeAudioLanguageCode else null
+        val audioLanguageLabel = audioLanguageCode?.let { languageLabelForCode(it) }.orEmpty()
+        val streamAudioLabel = if (audioLanguageCode != null) {
+            val baseLabel = if (detectedLanguageCode == null || stream.audioTextHasDubMarker()) {
+                stringResource(Res.string.player_audio_dub_label, audioLanguageLabel)
+            } else {
+                audioLanguageLabel
             }
-            isActiveAudioSource && activeAudioLanguageCode != null ->
-                stringResource(Res.string.player_audio_dub_label, languageLabelForCode(activeAudioLanguageCode))
-            else -> ""
+            val addon = stream.addonName.trim()
+            val fallbackContent = stream.audioSourceFallbackLabel()
+            val displayContent = contentTitle
+                ?.takeUnless { it.equals(addon, ignoreCase = true) }
+                ?: fallbackContent.takeIf { it.isNotBlank() && !it.equals(addon, ignoreCase = true) }
+                ?: sourceUntitledLabel
+            when {
+                displayContent.isBlank() ||
+                    displayContent.equals(baseLabel, ignoreCase = true) ||
+                    displayContent.equals(audioLanguageLabel, ignoreCase = true) -> baseLabel
+                displayContent.startsWith(baseLabel, ignoreCase = true) -> displayContent
+                else -> "$baseLabel · $displayContent"
+            }
+        } else {
+            ""
         }
         PlayerControlSourceItem(
             index = index,
@@ -1954,6 +1986,7 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
             formattedSize = if (showFileSizeBadges) formatStreamVideoSize(stream.behaviorHints.videoSize) else "",
             badgePlacement = badgePlacement,
             audioLabel = streamAudioLabel,
+            audioLanguage = audioLanguageLabel,
         )
     }
 }
@@ -2493,10 +2526,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             playerSettingsUiState = playerSettingsUiState.copy(audioSourceAutoSyncEnabled = enabled)
             if (enabled) startAudioSourceAutoSyncIfNeeded()
         },
-        externalAudioLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
-            ?: activeAudioSourceStream?.let { stream ->
-                audioTracks.firstOrNull { it.isExternal && it.language != null }?.language
-            },
+        externalAudioLanguage = activeAudioSourceLanguageCode(),
         showSubtitleModal = showSubtitleModal,
         subtitleTracks = availableSubtitleTracks,
         selectedSubtitleIndex = activeSubtitleIndex,

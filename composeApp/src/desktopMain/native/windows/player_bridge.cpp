@@ -1037,6 +1037,7 @@ public:
     void onTimer() {
         if (shuttingDown.load()) return;
         layoutNativeSubviews();
+        updateAudioFilter();
         syncControls();
     }
 
@@ -1327,6 +1328,114 @@ public:
         mpvApi().setProperty(mpv, "audio-delay", MPV_FORMAT_DOUBLE, &delaySeconds);
     }
 
+    void setAudioAmplificationDb(int db) {
+        std::lock_guard<std::mutex> lock(mpvMutex);
+        audioAmplificationDb = std::max(0, std::min(10, db));
+        if (mpv) applyAudioFilterLocked();
+    }
+
+    void setCenterMixLevelDb(int db) {
+        std::lock_guard<std::mutex> lock(mpvMutex);
+        centerMixLevelDb = std::max(-10, std::min(30, db));
+        if (mpv) applyAudioFilterLocked();
+    }
+
+    void setNightMode(int mode) {
+        std::lock_guard<std::mutex> lock(mpvMutex);
+        nightMode = std::max(0, std::min(3, mode));
+        if (mpv) applyAudioFilterLocked();
+    }
+
+    bool isCenterMixActive() {
+        std::lock_guard<std::mutex> lock(mpvMutex);
+        return audioChannelsLocked() > 2;
+    }
+
+    void updateAudioFilter() {
+        std::lock_guard<std::mutex> lock(mpvMutex);
+        if (mpv) applyAudioFilterLocked();
+    }
+
+    int audioChannelsLocked() {
+        if (!mpv) return 0;
+        int64_t channels = 0;
+        if (mpvApi().getProperty(mpv, "audio-params/channel-count", MPV_FORMAT_INT64, &channels) < 0) return 0;
+        return channels > 0 ? (int)channels : 0;
+    }
+
+    static std::string formatFilterNumber(double value) {
+        char buffer[64];
+        std::snprintf(buffer, sizeof(buffer), "%.6f", value);
+        return buffer;
+    }
+
+    std::string buildAudioFilterLocked(int channels) const {
+        std::vector<std::string> filters;
+        if (centerMixLevelDb != 0 && (channels == 3 || channels == 5 || channels == 6 || channels == 8)) {
+            double center = 0.70710678 * std::pow(10.0, (double)centerMixLevelDb / 20.0);
+            double surround = 0.70710678;
+            std::string centerText = formatFilterNumber(center);
+            std::string surroundText = formatFilterNumber(surround);
+            std::string left = "c0+" + centerText + "*c2";
+            std::string right = "c1+" + centerText + "*c2";
+            if (channels == 5) {
+                left += "+" + surroundText + "*c3";
+                right += "+" + surroundText + "*c4";
+            } else if (channels == 6) {
+                left += "+" + surroundText + "*c4";
+                right += "+" + surroundText + "*c5";
+            } else if (channels == 8) {
+                left += "+" + surroundText + "*c4+" + surroundText + "*c6";
+                right += "+" + surroundText + "*c5+" + surroundText + "*c7";
+            }
+            filters.push_back("pan=stereo|c0=" + left + "|c1=" + right);
+        }
+        if (audioAmplificationDb > 0) {
+            filters.push_back("volume=" + std::to_string(audioAmplificationDb) + "dB");
+        }
+        if (nightMode > 0) {
+            int makeupDb = 0;
+            int ratio = 2;
+            double thresholdDb = 0.0;
+            if (nightMode == 1) {
+                makeupDb = 6;
+                ratio = 2;
+                thresholdDb = -12.0;
+            } else if (nightMode == 2) {
+                makeupDb = 10;
+                ratio = 3;
+                thresholdDb = -15.0;
+            } else {
+                makeupDb = 15;
+                ratio = 4;
+                thresholdDb = -20.0;
+            }
+            double threshold = std::pow(10.0, thresholdDb / 20.0);
+            double makeup = std::pow(10.0, (double)makeupDb / 20.0);
+            filters.push_back(
+                "acompressor=threshold=" + formatFilterNumber(threshold) +
+                ":ratio=" + std::to_string(ratio) +
+                ":makeup=" + formatFilterNumber(makeup)
+            );
+            filters.push_back("alimiter=limit=0.98");
+        }
+        if (filters.empty()) return "";
+        std::string chain;
+        for (size_t index = 0; index < filters.size(); index++) {
+            if (index > 0) chain.push_back(',');
+            chain += filters[index];
+        }
+        return "lavfi=[" + chain + "]";
+    }
+
+    void applyAudioFilterLocked() {
+        if (!mpv) return;
+        std::string filter = buildAudioFilterLocked(audioChannelsLocked());
+        if (filter == appliedAudioFilter) return;
+        (void)mpvApi().setPropertyString(mpv, "af", filter.c_str());
+        appliedAudioFilter = filter;
+    }
+
     void applySubtitleAppearance(
         const std::string &font,
         const std::string &fontsDir,
@@ -1502,6 +1611,10 @@ private:
     bool rtxSuperResolution = false;
     bool rtxHdr = false;
     std::string appliedVideoFilter;
+    int audioAmplificationDb = 0;
+    int centerMixLevelDb = 0;
+    int nightMode = 0;
+    std::string appliedAudioFilter;
     std::atomic_bool shuttingDown = false;
     std::atomic_bool hwdecLogged = false;  // one-shot log for hwdec-current
 
@@ -1946,6 +2059,7 @@ private:
             if (initResult < 0) {
                 throw std::runtime_error(std::string("mpv_initialize failed: ") + api.errorText(initResult));
             }
+            applyAudioFilterLocked();
 
             audioErrorSeen = false;
             std::vector<const char *> loadCommand = {"loadfile", sourceUrl.c_str()};
@@ -2421,13 +2535,14 @@ private:
             long long channelCount = int64Property((prefix + "/demux-channel-count").c_str(), 0);
             bool selected = flagProperty((prefix + "/selected").c_str(), false);
             bool forced = flagProperty((prefix + "/forced").c_str(), false);
+            bool external = flagProperty((prefix + "/external").c_str(), false);
             std::string label = formatTrackTitle(type, logicalIndex, title, language, codec, decoderDescription, channels, (int)channelCount);
             std::string displayCodec = codecDisplayName(codec);
             if (displayCodec.empty()) displayCodec = codecDisplayName(decoderDescription);
             if (displayCodec == "E-AC-3") {
                 std::string decoderLower = lowerCopy(decoderDescription);
                 if (decoderLower.find("joc") != std::string::npos || decoderLower.find("atmos") != std::string::npos) {
-                    displayCodec = "E-AC-3 JOC";
+                    displayCodec = "E-AC-3-JOC";
                 }
             }
             std::string channelLayout = type == "audio" ? channelLayoutName(channels, (int)channelCount) : "";
@@ -2446,7 +2561,8 @@ private:
                  << "\"channelCount\":" << channelCount << ","
                  << "\"sampleRate\":" << sampleRate << ","
                  << "\"selected\":" << (selected ? "true" : "false") << ","
-                 << "\"forced\":" << (forced ? "true" : "false")
+                 << "\"forced\":" << (forced ? "true" : "false") << ","
+                 << "\"external\":" << (external ? "true" : "false")
                  << "}";
             logicalIndex++;
         }
@@ -3253,6 +3369,30 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setAudioDelayMs(JNIEnv *, jobject, jlong handle, jint delayMs) {
     auto player = playerFromHandle(handle);
     if (player) player->setAudioDelayMs(delayMs);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setAudioAmplificationDb(JNIEnv *, jobject, jlong handle, jint db) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setAudioAmplificationDb(db);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setCenterMixLevelDb(JNIEnv *, jobject, jlong handle, jint db) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setCenterMixLevelDb(db);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setNightMode(JNIEnv *, jobject, jlong handle, jint mode) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setNightMode(mode);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_isCenterMixActive(JNIEnv *, jobject, jlong handle) {
+    auto player = playerFromHandle(handle);
+    return player && player->isCenterMixActive() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

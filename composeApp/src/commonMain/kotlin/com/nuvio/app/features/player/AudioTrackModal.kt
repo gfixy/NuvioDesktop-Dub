@@ -702,8 +702,7 @@ private fun AudioTrackRow(
         ?: externalAudioLanguage?.takeIf { it.isNotBlank() && track.isExternal }
     val languageLabel = languageCode?.let { languageLabelForCode(it) }
     val heading = audioTrackRowHeading(track, languageLabel)
-    // The heading of a dub already names its language, so the extra line would repeat it.
-    val secondaryLanguageLabel = if (track.isExternal) null else languageLabel
+    val secondaryLanguageLabel = languageLabel
     val details = audioTrackDetailsLine(track)
 
     Row(

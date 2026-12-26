@@ -97,15 +97,16 @@ const speedModal = document.getElementById("speedModal");
 const speedOptionList = document.getElementById("speedOptionList");
 const speedPanelTitle = document.getElementById("speedPanelTitle");
 const audioPanelTitle = document.getElementById("audioPanelTitle");
-const audioTrackList = document.getElementById("audioTrackList");
 const audioSourceTitle = document.getElementById("audioSourceTitle");
 const audioSourceList = document.getElementById("audioSourceList");
 const audioTracksTitle = document.getElementById("audioTracksTitle");
+const audioTrackList = document.getElementById("audioTrackList");
 const audioDubControls = document.getElementById("audioDubControls");
-const audioDubSearchRow = document.getElementById("audioDubSearchRow");
 const audioDubSearchLabel = document.getElementById("audioDubSearchLabel");
+const audioDubSearchState = document.getElementById("audioDubSearchState");
 const audioDubSearchToggle = document.getElementById("audioDubSearchToggle");
 const audioDubAutoSyncLabel = document.getElementById("audioDubAutoSyncLabel");
+const audioDubAutoSyncState = document.getElementById("audioDubAutoSyncState");
 const audioDubAutoSyncToggle = document.getElementById("audioDubAutoSyncToggle");
 const audioAdjustments = document.getElementById("audioAdjustments");
 const audioDelaySection = document.getElementById("audioDelaySection");
@@ -448,6 +449,10 @@ let state = {
   audioDubSearchEnabled: false,
   audioDubAutoSyncLabel: "",
   audioDubAutoSyncEnabled: false,
+  audioLanguageLocale: "",
+  audioExternalLanguage: "",
+  audioExternalLabel: "",
+  audioSourceUntitledLabel: "",
   audioTracksPanelTitle: "Audio Tracks",
   episodeItems: [],
   episodeSeasons: [],
@@ -1321,7 +1326,7 @@ const renderSpeedOptionList = () => {
   });
 };
 
-const appendAudioSourceRow = (container, { label, subtitle, selected, disabled, onClick }) => {
+const appendAudioSourceRow = (container, { label, language, details, selected, disabled, onClick }) => {
   const row = document.createElement("button");
   row.type = "button";
   row.className = `track-row audio-track-row${selected ? " selected" : ""}${disabled ? " disabled" : ""}`;
@@ -1334,19 +1339,33 @@ const appendAudioSourceRow = (container, { label, subtitle, selected, disabled, 
   });
   const copy = document.createElement("span");
   copy.className = "audio-track-copy";
-  const name = document.createElement("span");
-  name.className = "audio-track-name";
-  name.textContent = label;
-  copy.appendChild(name);
-  if (subtitle) {
-    const detail = document.createElement("span");
-    detail.className = "audio-track-language";
-    detail.textContent = subtitle;
-    copy.appendChild(detail);
-  }
+  appendAudioTrackLine(copy, "audio-track-name", label);
+  appendAudioTrackLine(copy, "audio-track-language", language);
+  appendAudioTrackLine(copy, "audio-track-details", details);
   row.appendChild(copy);
   if (selected) row.appendChild(buildCheckIcon());
   container.appendChild(row);
+};
+
+/** Names an audio source row by its language, its addon and its details, such as
+ * "Turkish Dub · FilmC · 4Movie" with "Turkish" and "FilmC 1080p | 4.2 GB" below it. */
+const sourceAudioRowText = item => {
+  const addon = String(item.addonName || "").trim();
+  const untitled = String(state.audioSourceUntitledLabel || "").trim() || "Stream";
+  const audioLabel = sanitizeAudioSourceText(item.audioLabel, addon);
+  const streamName = sanitizeAudioSourceText(item.label, addon);
+  const base = audioLabel || streamName || sanitizeAudioSourceText(item.subtitle, addon) || untitled;
+  const loweredBase = base.toLowerCase();
+  const name = addon && !loweredBase.includes(addon.toLowerCase()) ? `${base} · ${addon}` : base;
+  const detailsParts = [];
+  if (streamName && !loweredBase.includes(streamName.toLowerCase())) detailsParts.push(streamName);
+  const size = String(item.formattedSize || "").trim();
+  if (size) detailsParts.push(size);
+  return {
+    name,
+    language: String(item.audioLanguage || "").trim(),
+    details: detailsParts.join(" | "),
+  };
 };
 
 const renderAudioSourceSections = () => {
@@ -1359,27 +1378,192 @@ const renderAudioSourceSections = () => {
   audioSourceList.textContent = "";
   appendAudioSourceRow(audioSourceList, {
     label: state.audioSourceDefaultLabel || "Video's own audio",
-    subtitle: "",
+    language: "",
+    details: "",
     selected: !hasActiveAudioSource,
     disabled: false,
     onClick: () => send("selectAudioSource", -1),
   });
   sources.forEach(item => {
     const index = Number(item.index) || 0;
+    const row = sourceAudioRowText(item);
     appendAudioSourceRow(audioSourceList, {
-      label: item.audioLabel || item.label || "Stream",
-      subtitle: "",
+      label: row.name,
+      language: row.language,
+      details: row.details,
       selected: Boolean(item.isAudioSource),
       disabled: !item.canBeAudioSource,
       onClick: () => send("selectAudioSource", index),
     });
   });
-  if (sources.length === 0) {
-    appendEmptyTrackState(
-      audioSourceList,
-      state.sourceIsLoading ? "Loading streams..." : (state.noStreamsLabel || "No streams found"),
-    );
+};
+
+const sanitizeAudioSourceText = (raw, addonName) => {
+  let text = String(raw || "").trim();
+  if (!text) return "";
+  const addon = String(addonName || "").trim();
+  if (addon) {
+    const escaped = addon.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    text = text.replace(new RegExp(escaped, "gi"), "");
   }
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/^[\s|:·•\-–—,]+|[\s|:·•\-–—,]+$/g, "");
+};
+
+const audioSourceItemLabel = item => {
+  const untitled = String(state.sourceUntitledLabel || "").trim() || "Stream";
+  if (!item) return untitled;
+  const addon = String(item.addonName || "").trim();
+  for (const candidate of [item.audioLabel, item.label, item.subtitle]) {
+    const cleaned = sanitizeAudioSourceText(candidate, addon);
+    if (cleaned && (!addon || cleaned.toLowerCase() !== addon.toLowerCase())) return cleaned;
+  }
+  return untitled;
+};
+
+const audioFormatCodecName = track => {
+  const raw = String((track && (track.codecName || track.codec)) || "").trim();
+  if (!raw) return "";
+  const lower = raw.toLowerCase();
+  if (lower.includes("eac3") || lower.includes("e-ac-3") || lower.includes("e ac-3") || lower.includes("ec-3")) {
+    return lower.includes("joc") || lower.includes("atmos") ? "E-AC-3-JOC" : "E-AC-3";
+  }
+  if (lower.includes("truehd") || lower.includes("true hd")) return "TrueHD";
+  if (lower.includes("ac3") || lower.includes("ac-3")) return "AC-3";
+  if (lower.includes("dts-hd") || lower.includes("dtshd") || lower.includes("dts hd")) return "DTS-HD";
+  if (lower.includes("dts") || lower === "dca") return "DTS";
+  if (lower.includes("aac") || lower.includes("mp4a")) return "AAC";
+  if (lower.includes("mp3") || lower.includes("mpeg audio")) return "MP3";
+  if (lower.includes("mp2")) return "MP2";
+  if (lower.includes("opus")) return "Opus";
+  if (lower.includes("vorbis")) return "Vorbis";
+  if (lower.includes("flac")) return "FLAC";
+  if (lower.includes("alac")) return "ALAC";
+  if (lower.includes("pcm") || lower.includes("wav")) return "WAV";
+  return raw.replace(/\s+joc$/i, "-JOC");
+};
+
+const audioChannelLayoutName = track => {
+  const layout = String((track && track.channelLayout) || "").trim();
+  if (layout && !/^unknown/i.test(layout)) {
+    const lower = layout.toLowerCase();
+    if (lower === "mono") return "Mono";
+    if (lower === "stereo") return "Stereo";
+    return layout;
+  }
+  const count = Number(track && track.channelCount) || 0;
+  if (count === 1) return "Mono";
+  if (count === 2) return "Stereo";
+  if (count === 6) return "5.1";
+  if (count === 8) return "7.1";
+  return count > 0 ? `${count}ch` : "";
+};
+
+const audioSampleRateLabel = value => {
+  const hz = Number(value) || 0;
+  if (hz <= 0) return "";
+  const khzTenths = Math.floor((hz + 50) / 100);
+  const whole = Math.floor(khzTenths / 10);
+  const fraction = khzTenths % 10;
+  return fraction === 0 ? `${whole} kHz` : `${whole}.${fraction} kHz`;
+};
+
+const audioTrackDetailsLine = track => {
+  const parts = [];
+  const codec = audioFormatCodecName(track);
+  if (codec) parts.push(codec);
+  const count = Number(track && track.channelCount) || 0;
+  if (count > 0) parts.push(`${count} ch`);
+  const rate = audioSampleRateLabel(track && track.sampleRate);
+  if (rate) parts.push(rate);
+  return parts.join(" | ");
+};
+
+const audioTrackFormatSummary = track => {
+  const parts = [];
+  const codec = audioFormatCodecName(track);
+  if (codec) parts.push(codec);
+  const layout = audioChannelLayoutName(track);
+  if (layout) parts.push(layout);
+  return parts.join(" ");
+};
+
+const audioTrackLanguageCode = (track, isExternal) => {
+  const usable = code => code && code !== "und" && code !== "unknown" && code !== "__unknown__";
+  const own = normalizedLanguageCode(track && track.language);
+  if (usable(own)) return own;
+  if (!isExternal) return "";
+  const fallback = normalizedLanguageCode(state.audioExternalLanguage);
+  return usable(fallback) ? fallback : "";
+};
+
+const activeAudioSourceItem = () =>
+  normalizeItems(state.sourceItems).find(item => Boolean(item.isAudioSource)) || null;
+
+const embeddedAudioTrackHeading = track => {
+  const languageCode = audioTrackLanguageCode(track, false);
+  const languageName = languageCode ? displayLanguageName(languageCode) : "";
+  const rawLabel = String((track && track.label) || "").trim();
+  const labelBase = rawLabel.split(" (")[0].trim();
+  const looksLikeLanguage = Boolean(languageName) && (
+    !labelBase ||
+    labelBase.toLowerCase() === String((track && track.language) || "").trim().toLowerCase() ||
+    labelBase.toLowerCase() === languageName.toLowerCase() ||
+    (labelBase.length <= 3 && /^[a-z]+$/i.test(labelBase))
+  );
+  const summary = audioTrackFormatSummary(track);
+  if (rawLabel && !looksLikeLanguage) {
+    if (!summary || rawLabel.toLowerCase().includes(summary.toLowerCase())) return rawLabel;
+    return `${rawLabel} (${summary})`;
+  }
+  const base = languageName || rawLabel || `Track ${Number((track && track.index) || 0) + 1}`;
+  return summary ? `${base} (${summary})` : base;
+};
+
+const externalAudioTrackHeading = track => {
+  const untitled = String(state.sourceUntitledLabel || "").trim() || "Audio file";
+  const externalLabel = sanitizeAudioSourceText(state.audioExternalLabel, "");
+  const item = activeAudioSourceItem();
+  const addonName = item ? item.addonName : "";
+  const itemAudioLabel = item ? sanitizeAudioSourceText(item.audioLabel, addonName) : "";
+  const itemContent = item ? sanitizeAudioSourceText(item.label, addonName) : "";
+  const title = sanitizeAudioSourceText(state.title, addonName);
+  let base = "";
+  if (itemAudioLabel && (!externalLabel || itemAudioLabel.toLowerCase().includes(externalLabel.toLowerCase()))) {
+    base = itemAudioLabel;
+    if (externalLabel && title &&
+        itemAudioLabel.toLowerCase() === externalLabel.toLowerCase() &&
+        !title.toLowerCase().includes(externalLabel.toLowerCase())) {
+      base = `${externalLabel} · ${title}`;
+    }
+  } else if (externalLabel) {
+    const content = title || itemAudioLabel || itemContent;
+    const lowered = content.toLowerCase();
+    if (!content || lowered === externalLabel.toLowerCase()) {
+      base = externalLabel;
+    } else if (lowered.includes(externalLabel.toLowerCase())) {
+      base = content;
+    } else if (content.includes("·")) {
+      const tail = content.split("·").slice(1).join("·").trim();
+      base = tail ? `${externalLabel} · ${tail}` : externalLabel;
+    } else {
+      base = `${externalLabel} · ${content}`;
+    }
+  } else {
+    base = title || itemAudioLabel || itemContent || untitled;
+  }
+  if (!base) base = untitled;
+  const summary = audioTrackFormatSummary(track);
+  return summary ? `${base} (${summary})` : base;
+};
+
+const appendAudioTrackLine = (container, className, text) => {
+  if (!text) return;
+  const line = document.createElement("span");
+  line.className = className;
+  line.textContent = text;
+  container.appendChild(line);
 };
 
 const formatSignedDb = value => {
@@ -1398,18 +1582,18 @@ const renderAudioAdjustments = () => {
   audioDubControls.hidden = state.showDubControls !== true;
 
   const dubSearchLabel = String(state.audioDubSearchLabel || "");
-  audioDubSearchRow.hidden = !dubSearchLabel;
+  audioDubSearchToggle.hidden = !dubSearchLabel;
   audioDubSearchLabel.textContent = dubSearchLabel;
   const dubSearchEnabled = state.audioDubSearchEnabled === true;
-  audioDubSearchToggle.textContent = dubSearchEnabled ? onLabel : offLabel;
-  audioDubSearchToggle.classList.toggle("primary", dubSearchEnabled);
-  audioDubSearchToggle.setAttribute("aria-pressed", dubSearchEnabled ? "true" : "false");
+  audioDubSearchState.textContent = dubSearchEnabled ? onLabel : offLabel;
+  audioDubSearchToggle.classList.toggle("is-on", dubSearchEnabled);
+  audioDubSearchToggle.setAttribute("aria-checked", dubSearchEnabled ? "true" : "false");
 
   audioDubAutoSyncLabel.textContent = state.audioDubAutoSyncLabel || "";
   const dubAutoSyncEnabled = state.audioDubAutoSyncEnabled === true;
-  audioDubAutoSyncToggle.textContent = dubAutoSyncEnabled ? onLabel : offLabel;
-  audioDubAutoSyncToggle.classList.toggle("primary", dubAutoSyncEnabled);
-  audioDubAutoSyncToggle.setAttribute("aria-pressed", dubAutoSyncEnabled ? "true" : "false");
+  audioDubAutoSyncState.textContent = dubAutoSyncEnabled ? onLabel : offLabel;
+  audioDubAutoSyncToggle.classList.toggle("is-on", dubAutoSyncEnabled);
+  audioDubAutoSyncToggle.setAttribute("aria-checked", dubAutoSyncEnabled ? "true" : "false");
 
   const showDelay = state.showAudioDelay === true;
   const showAmplification = state.showAudioAmplification === true;
@@ -1431,6 +1615,8 @@ const renderAudioAdjustments = () => {
   const amplificationDb = Math.round(Number(state.audioAmplificationDb) || 0);
   audioAmplificationLabel.textContent = state.audioAmplificationLabel || "Amplification (PCM)";
   audioAmplificationValue.textContent = formatSignedDb(amplificationDb);
+  audioAmplificationMinus.disabled = amplificationDb <= 0;
+  audioAmplificationPlus.disabled = amplificationDb >= 10;
   audioAmplificationReset.textContent = resetLabel;
   audioAmplificationReset.hidden = amplificationDb === 0;
   audioAmplificationHint.textContent = state.audioAmplificationRangeHint || "";
@@ -1443,8 +1629,8 @@ const renderAudioAdjustments = () => {
   audioCenterMixReset.hidden = !centerMixEnabled || centerMixDb === 0;
   audioCenterMixHint.textContent = state.audioCenterMixHint || "";
   audioCenterMixSection.classList.toggle("disabled", !centerMixEnabled);
-  audioCenterMixMinus.disabled = !centerMixEnabled;
-  audioCenterMixPlus.disabled = !centerMixEnabled;
+  audioCenterMixMinus.disabled = !centerMixEnabled || centerMixDb <= -10;
+  audioCenterMixPlus.disabled = !centerMixEnabled || centerMixDb >= 30;
   audioCenterMixReset.disabled = !centerMixEnabled;
 
   audioNightModeButton.textContent = state.audioNightModeLabel || "";
@@ -1463,9 +1649,10 @@ const renderAudioTrackList = () => {
     return;
   }
   tracks.forEach(track => {
+    const external = Boolean(track.external || track.isExternal);
     const row = document.createElement("button");
     row.type = "button";
-    row.className = `track-row audio-track-row${track.selected ? " selected" : ""}`;
+    row.className = `track-row audio-track-row${external ? " external" : ""}${track.selected ? " selected" : ""}`;
     row.addEventListener("click", event => {
       event.stopPropagation();
       send("selectAudioTrack", trackIdValue(track));
@@ -1473,17 +1660,15 @@ const renderAudioTrackList = () => {
     });
     const copy = document.createElement("span");
     copy.className = "audio-track-copy";
-    const name = document.createElement("span");
-    name.className = "audio-track-name";
-    name.textContent = track.label || displayLanguageName(track.language) || `Track ${Number(track.index || 0) + 1}`;
-    copy.appendChild(name);
-    const language = normalizedLanguageCode(track.language);
-    if (language && language !== "und") {
-      const detail = document.createElement("span");
-      detail.className = "audio-track-language";
-      detail.textContent = displayLanguageName(language);
-      copy.appendChild(detail);
-    }
+    const languageCode = audioTrackLanguageCode(track, external);
+    const languageName = languageCode ? displayLanguageName(languageCode) : "";
+    appendAudioTrackLine(
+      copy,
+      "audio-track-name",
+      external ? externalAudioTrackHeading(track) : embeddedAudioTrackHeading(track),
+    );
+    appendAudioTrackLine(copy, "audio-track-language", languageName);
+    appendAudioTrackLine(copy, "audio-track-details", audioTrackDetailsLine(track));
     row.appendChild(copy);
     row.appendChild(buildCheckIcon());
     audioTrackList.appendChild(row);
@@ -1499,7 +1684,8 @@ const displayLanguageName = (language, fallback = "") => {
   const normalized = normalizedLanguageCode(language);
   if (!normalized || normalized === "__unknown__" || normalized === "und") return fallback || "Unknown";
   try {
-    const locale = document.documentElement.lang || navigator.language || "en";
+    const locale = String(state.audioLanguageLocale || "").trim() ||
+      document.documentElement.lang || navigator.language || "en";
     const displayNames = new Intl.DisplayNames([locale], { type: "language" });
     return displayNames.of(normalized) || fallback || normalized.toUpperCase();
   } catch (_) {
@@ -1673,7 +1859,7 @@ const renderSubtitleSelectionRails = () => {
 
 const formatDelay = delayMs => {
   const value = Number(delayMs) || 0;
-  const sign = value >= 0 ? "+" : "-";
+  const sign = value > 0 ? "+" : (value < 0 ? "-" : "");
   const absolute = Math.abs(value);
   const seconds = Math.floor(absolute / 1000);
   const millis = absolute % 1000;
@@ -2834,6 +3020,12 @@ const trackListSignature = tracks =>
       track.index == null ? "" : String(track.index),
       track.label == null ? "" : String(track.label),
       track.language == null ? "" : String(track.language),
+      track.codec == null ? "" : String(track.codec),
+      track.codecName == null ? "" : String(track.codecName),
+      track.channelLayout == null ? "" : String(track.channelLayout),
+      String(Number(track.channelCount) || 0),
+      String(Number(track.sampleRate) || 0),
+      track.external || track.isExternal ? "1" : "0",
       Boolean(track.selected) ? "1" : "0",
     ].join(":"))
     .join("|");
