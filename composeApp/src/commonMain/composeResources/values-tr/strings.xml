@@ -371,12 +371,16 @@
     <string name="player_audio_source_default">Videonun kendi sesi</string>
     <string name="player_audio_source_auto_synced">Ses kaynağı otomatik senkronlandı (%1$d ms)</string>
     <string name="player_audio_source_unavailable">Bu kaynak ses kaynağı olarak kullanılamaz.</string>
+    <string name="player_audio_source_wrong_language">Ses kaynağı istenen dilde değil. Başka dublaj aranıyor.</string>
     <string name="player_audio_source_auto_selected">Dublaj kaynağı bulundu ve yüklendi: %1$s</string>
     <string name="player_audio_source_untitled">Ses dosyası</string>
+    <string name="player_audio_source_unknown_language">Bilinmeyen dil</string>
     <string name="player_audio_dub_label">%1$s Dublaj</string>
     <string name="player_audio_role_commentary">Yorum</string>
     <string name="player_audio_role_audio_description">Sesli Betimleme</string>
     <string name="player_audio_search_dub">%1$s dublaj ara</string>
+    <string name="player_audio_dub_searching">Dublaj aranıyor…</string>
+    <string name="player_audio_dub_not_language">Bu %1$s değil</string>
     <string name="player_audio_dub_auto_sync">Dublajı otomatik senkronla</string>
     <string name="player_audio_range_hint">Aralık: %1$s - %2$s</string>
     <string name="player_audio_delay_range_hint">Aralık: %1$s ile %2$s arası</string>

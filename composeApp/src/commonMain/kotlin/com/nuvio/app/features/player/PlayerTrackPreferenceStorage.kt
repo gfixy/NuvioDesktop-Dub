@@ -28,4 +28,7 @@ internal expect object PlayerTrackPreferenceStorage {
     fun saveSubtitleDelayMs(videoId: String, delayMs: Int)
     fun loadAudioDelayMs(audioOutputKey: String): Int?
     fun saveAudioDelayMs(audioOutputKey: String, delayMs: Int)
+    /** Recent "language|addon name" entries of addons that supplied a dub in that language. */
+    fun loadPreferredDubAddons(): List<String>
+    fun savePreferredDubAddons(entries: List<String>)
 }

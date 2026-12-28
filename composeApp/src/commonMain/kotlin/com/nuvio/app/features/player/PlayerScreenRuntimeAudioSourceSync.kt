@@ -13,7 +13,7 @@ import org.jetbrains.compose.resources.getString
  * delay that lines them up. Runs in the background; does nothing when the setting is off or when
  * the platform cannot decode the audio for analysis.
  */
-internal fun PlayerScreenRuntime.startAudioSourceAutoSyncIfNeeded() {
+internal fun PlayerScreenRuntime.startAudioSourceAutoSyncIfNeeded(externalTrackLanguage: String? = null) {
     val audioUrl = activeSourceAudioUrl?.takeIf { it.isNotBlank() && it != activeSourceUrl } ?: return
     if (!playerSettingsUiState.audioSourceAutoSyncEnabled) return
     val analyzer = createAudioSourceSyncAnalyzer() ?: return
@@ -21,6 +21,17 @@ internal fun PlayerScreenRuntime.startAudioSourceAutoSyncIfNeeded() {
     val referenceUrl = if (isP2p) p2pResolvedSourceUrl ?: return else activeSourceUrl
     val referenceHeaders = if (isP2p) emptyMap() else activeSourceHeaders
     val targetHeaders = activeAudioSourceHeaders
+    fun usableLanguage(raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) && !it.equals("unknown", ignoreCase = true) }
+    // Sample the track that actually plays: another track of a multi-audio release would
+    // line up with the wrong sound and give a false offset.
+    val referenceLanguage = usableLanguage(
+        audioTracks.firstOrNull { it.isSelected && !it.isExternal }?.language
+            ?: audioTracks.firstOrNull { !it.isExternal }?.language,
+    )
+    val targetLanguage = usableLanguage(externalTrackLanguage)
+        ?: usableLanguage(audioTracks.firstOrNull { it.isSelected && it.isExternal }?.language)
+        ?: usableLanguage(activeAudioSourceLanguageCode())
 
     audioAutoSyncJob?.cancel()
     audioAutoSyncJob = scope.launch {
@@ -42,6 +53,8 @@ internal fun PlayerScreenRuntime.startAudioSourceAutoSyncIfNeeded() {
                 targetUrl = audioUrl,
                 targetHeaders = targetHeaders,
                 durationMs = durationMs,
+                referenceLanguage = referenceLanguage,
+                targetLanguage = targetLanguage,
             )
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -6,24 +6,37 @@ import com.nuvio.app.features.audiosync.LibmpvSpotReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+internal const val AUTO_SYNC_FRAME_MS = 50
+internal const val AUTO_SYNC_MAX_LAG_MS = 20_000L
+internal const val AUTO_SYNC_REFERENCE_SPOT_MS = 7_000L
+internal const val AUTO_SYNC_TARGET_SPOT_MS = AUTO_SYNC_REFERENCE_SPOT_MS + 2 * AUTO_SYNC_MAX_LAG_MS
+internal const val AUTO_SYNC_MARGIN_FRAMES = (AUTO_SYNC_MAX_LAG_MS / AUTO_SYNC_FRAME_MS).toInt()
+private const val AUTO_SYNC_AGREEMENT_MS = 1_000L
+private const val AUTO_SYNC_AGREEMENT_FRAMES = (AUTO_SYNC_AGREEMENT_MS / AUTO_SYNC_FRAME_MS).toInt()
+private val AUTO_SYNC_POINT_FRACTIONS = doubleArrayOf(0.15, 0.5, 0.85)
+private const val MIN_CONFIDENCE = 0.35f
+private const val MIN_PROMINENCE = 0.12f
+private const val EXCLUSION_FRAMES = (1_000L / AUTO_SYNC_FRAME_MS).toInt()
+
 /**
- * Estimates the offset between two audio tracks by decoding short spots from both URLs with
- * libmpv and cross-correlating their loudness envelopes (speech/music rhythm, language
- * independent). Works on desktop where libmpv is already loaded for playback.
+ * Estimates the offset between two audio tracks by decoding spots from both URLs with libmpv and
+ * cross-correlating their loudness envelopes (speech/music rhythm, language independent). Works
+ * on desktop where libmpv is already loaded for playback.
+ *
+ * Each reference spot is compared with a much longer target chunk (20 seconds extra on both
+ * sides), so an offset of up to ±20 seconds is still found. The estimate is computed separately
+ * at three points of the film; when those disagree (frame-rate or edit difference between the
+ * releases) no single delay is applied.
  */
 internal object DesktopAudioSourceSyncAnalyzer : AudioSourceSyncAnalyzer {
     private const val SAMPLE_RATE = 16_000
-    private const val FRAME_MS = 50
+    private const val FRAME_MS = AUTO_SYNC_FRAME_MS
     private const val FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS / 1000
-    private const val SPOT_MS = 6_000L
-    private const val MAX_LAG_FRAMES = (20_000L / FRAME_MS).toInt()
     private const val MIN_DURATION_MS = 90_000L
-    private const val MIN_CONFIDENCE = 0.20f
-    private const val MIN_PROMINENCE = 0.03f
     private const val MIN_OFFSET_MS = 60L
 
     override suspend fun analyzeDelayMs(
@@ -32,108 +45,65 @@ internal object DesktopAudioSourceSyncAnalyzer : AudioSourceSyncAnalyzer {
         targetUrl: String,
         targetHeaders: Map<String, String>,
         durationMs: Long,
+        referenceLanguage: String?,
+        targetLanguage: String?,
     ): Int? = withContext(Dispatchers.IO) {
         if (durationMs < MIN_DURATION_MS) return@withContext null
-        val positions = listOf(0.2, 0.45, 0.7)
-            .map { (durationMs * it).toLong() }
-            .filter { it >= 5_000L && it + SPOT_MS < durationMs }
-        if (positions.isEmpty()) return@withContext null
+        val referenceStarts = autoSyncReferenceSpotStarts(durationMs)
+        if (referenceStarts.size < 2) return@withContext null
 
-        val pairs = ArrayList<Pair<FloatArray, FloatArray>>()
-        for (position in positions) {
-            val reference = sampleSpot(referenceUrl, referenceHeaders, position) ?: continue
-            val target = sampleSpot(targetUrl, targetHeaders, position) ?: continue
-            val normalizedReference = normalizeEnvelope(reference) ?: continue
-            val normalizedTarget = normalizeEnvelope(target) ?: continue
-            pairs.add(normalizedReference to normalizedTarget)
+        val pointLags = ArrayList<Int?>(referenceStarts.size)
+        for (referenceStart in referenceStarts) {
+            val reference = sampleSpot(
+                url = referenceUrl,
+                headers = referenceHeaders,
+                startMs = referenceStart,
+                spotMs = AUTO_SYNC_REFERENCE_SPOT_MS,
+                language = referenceLanguage,
+            )
+            if (reference == null) {
+                pointLags.add(null)
+                continue
+            }
+            val target = sampleSpot(
+                url = targetUrl,
+                headers = targetHeaders,
+                startMs = referenceStart - AUTO_SYNC_MAX_LAG_MS,
+                spotMs = AUTO_SYNC_TARGET_SPOT_MS,
+                language = targetLanguage,
+            )
+            pointLags.add(
+                target?.let { estimateAutoSyncPointLagFrames(reference, it) },
+            )
         }
-        if (pairs.isEmpty()) return@withContext null
-        estimateDelayMs(pairs)
+        val lagFrames = combineAutoSyncPointLags(pointLags) ?: return@withContext null
+        val delayMs = autoSyncDelayMs(lagFrames)
+        if (abs(delayMs.toLong()) < MIN_OFFSET_MS) return@withContext null
+        delayMs
     }
 
-    private fun estimateDelayMs(pairs: List<Pair<FloatArray, FloatArray>>): Int? {
-        val lagCount = MAX_LAG_FRAMES * 2 + 1
-        val scores = FloatArray(lagCount)
-        for ((reference, target) in pairs) {
-            val length = min(reference.size, target.size)
-            if (length < 20) continue
-            for (lagIndex in 0 until lagCount) {
-                val lag = lagIndex - MAX_LAG_FRAMES
-                val start = max(0, -lag)
-                val end = min(length, length - lag)
-                if (end - start < 20) continue
-                var sum = 0.0f
-                var i = start
-                while (i < end) {
-                    sum += reference[i] * target[i + lag]
-                    i++
-                }
-                scores[lagIndex] += sum / (end - start)
-            }
-        }
-        var bestIndex = -1
-        var bestScore = Float.NEGATIVE_INFINITY
-        for (index in scores.indices) {
-            val score = scores[index]
-            if (score > bestScore) {
-                bestScore = score
-                bestIndex = index
-            }
-        }
-        val pairCount = pairs.size
-        if (bestIndex < 0 || bestScore / pairCount < MIN_CONFIDENCE) return null
-        if (bestIndex == 0 || bestIndex == lagCount - 1) return null
-
-        val exclusionFrames = (1_000L / FRAME_MS).toInt()
-        var secondScore = Float.NEGATIVE_INFINITY
-        for (index in scores.indices) {
-            if (abs(index - bestIndex) <= exclusionFrames) continue
-            if (scores[index] > secondScore) secondScore = scores[index]
-        }
-        if (
-            secondScore > Float.NEGATIVE_INFINITY &&
-            (bestScore - secondScore) / pairCount < MIN_PROMINENCE
-        ) return null
-
-        val lagFrames = bestIndex - MAX_LAG_FRAMES
-        // Positive lag means the picked audio happens later than the video audio, so it must be
-        // played earlier: mpv audio-delay is negative for earlier audio.
-        val delayMs = -(lagFrames.toLong() * FRAME_MS)
-        if (abs(delayMs) < MIN_OFFSET_MS) return null
-        return delayMs.toInt()
-    }
-
-    private fun sampleSpot(url: String, headers: Map<String, String>, startMs: Long): FloatArray? {
+    private fun sampleSpot(
+        url: String,
+        headers: Map<String, String>,
+        startMs: Long,
+        spotMs: Long,
+        language: String?,
+    ): FloatArray? {
+        if (startMs < 0L || spotMs <= 0L) return null
         val collector = EnvelopeCollector()
         val request = AudioSyncSpotRequest(
             url = url,
             headers = headers,
             spotsMs = listOf(startMs),
-            spotMs = SPOT_MS,
+            spotMs = spotMs,
             targetBytes = 1_000_000_000L,
             maxBytes = 1_000_000_000L,
-            minSpotMs = SPOT_MS,
-            audioLanguage = null,
+            minSpotMs = spotMs,
+            audioLanguage = language?.trim()?.takeUnless { it.isBlank() || it.equals("und", ignoreCase = true) },
         )
         val result = LibmpvSpotReader.read(request, collector)
         if (result.sampled <= 0) return null
         return collector.spots.firstOrNull()
-    }
-
-    private fun normalizeEnvelope(values: FloatArray): FloatArray? {
-        if (values.size < 20) return null
-        var mean = 0f
-        for (value in values) mean += value
-        mean /= values.size
-        var variance = 0f
-        for (value in values) {
-            val diff = value - mean
-            variance += diff * diff
-        }
-        variance /= values.size
-        val std = sqrt(variance)
-        if (std < 1e-4f) return null
-        return FloatArray(values.size) { index -> (values[index] - mean) / std }
     }
 
     private class EnvelopeCollector : AudioSyncSpotSink {
@@ -173,5 +143,113 @@ internal object DesktopAudioSourceSyncAnalyzer : AudioSourceSyncAnalyzer {
             sumSquares = 0.0
             frameCount = 0
         }
+    }
+}
+
+/** Reference start positions (ms) of the three comparison points over a file of [durationMs]. */
+internal fun autoSyncReferenceSpotStarts(durationMs: Long): List<Long> {
+    if (durationMs < 90_000L) return emptyList()
+    val first = AUTO_SYNC_MAX_LAG_MS
+    val last = durationMs - (AUTO_SYNC_REFERENCE_SPOT_MS + AUTO_SYNC_MAX_LAG_MS)
+    if (last < first) return emptyList()
+    val span = last - first
+    return AUTO_SYNC_POINT_FRACTIONS
+        .map { fraction -> first + (span * fraction).toLong() }
+        .distinct()
+}
+
+/**
+ * Best lag (in frames) of [reference] inside the longer [target] chunk. [target] starts
+ * [marginFrames] before the reference position, so target index `marginFrames + i + lag` matches
+ * reference index `i`. Returns null when the peak is at the edge of the search range, too weak, or
+ * not distinct enough from the second-best lag.
+ */
+internal fun estimateAutoSyncPointLagFrames(
+    reference: FloatArray,
+    target: FloatArray,
+    marginFrames: Int = AUTO_SYNC_MARGIN_FRAMES,
+    maxLagFrames: Int = AUTO_SYNC_MARGIN_FRAMES,
+): Int? {
+    val length = reference.size
+    if (length < 20 || marginFrames < 0 || maxLagFrames < 0) return null
+    if (maxLagFrames > marginFrames) return null
+    if (target.size < length + 2 * marginFrames) return null
+
+    var referenceMean = 0.0
+    for (value in reference) referenceMean += value
+    referenceMean /= length
+    var referenceVariance = 0.0
+    for (value in reference) {
+        val diff = value - referenceMean
+        referenceVariance += diff * diff
+    }
+    if (referenceVariance < 1e-9) return null
+
+    val lagCount = maxLagFrames * 2 + 1
+    val scores = FloatArray(lagCount) { Float.NEGATIVE_INFINITY }
+    for (lagIndex in 0 until lagCount) {
+        val lag = lagIndex - maxLagFrames
+        val targetStart = marginFrames + lag
+        if (targetStart < 0 || targetStart + length > target.size) continue
+        var targetMean = 0.0
+        for (i in 0 until length) targetMean += target[targetStart + i]
+        targetMean /= length
+        var targetVariance = 0.0
+        var covariance = 0.0
+        for (i in 0 until length) {
+            val targetDiff = target[targetStart + i] - targetMean
+            targetVariance += targetDiff * targetDiff
+            covariance += (reference[i] - referenceMean) * targetDiff
+        }
+        if (targetVariance < 1e-9) continue
+        val correlation = covariance / sqrt(referenceVariance * targetVariance)
+        scores[lagIndex] = correlation.toFloat()
+    }
+
+    var bestIndex = -1
+    var bestScore = Float.NEGATIVE_INFINITY
+    for (index in scores.indices) {
+        if (scores[index] > bestScore) {
+            bestScore = scores[index]
+            bestIndex = index
+        }
+    }
+    if (bestIndex < 0 || bestScore < MIN_CONFIDENCE) return null
+    // A peak at either edge may really be even further outside the ±20 s search range.
+    if (bestIndex == 0 || bestIndex == lagCount - 1) return null
+
+    var secondScore = Float.NEGATIVE_INFINITY
+    for (index in scores.indices) {
+        if (abs(index - bestIndex) <= EXCLUSION_FRAMES) continue
+        if (scores[index] > secondScore) secondScore = scores[index]
+    }
+    if (
+        secondScore > Float.NEGATIVE_INFINITY &&
+        bestScore - secondScore < MIN_PROMINENCE
+    ) return null
+
+    return bestIndex - maxLagFrames
+}
+
+/**
+ * mpv audio-delay in milliseconds for a positive [lagFrames]: positive lag means the picked
+ * audio happens later than the video audio, so it must be played earlier (negative delay).
+ */
+internal fun autoSyncDelayMs(lagFrames: Int): Int = -(lagFrames * AUTO_SYNC_FRAME_MS)
+
+/**
+ * Combines the three point estimates. At least two valid estimates are required, and all valid
+ * ones must agree within ~1 second; otherwise the releases differ (FPS/edit mismatch) and no
+ * single delay can line them up. Returns the median lag in frames.
+ */
+internal fun combineAutoSyncPointLags(lagsFrames: List<Int?>): Int? {
+    val valid = lagsFrames.filterNotNull().sorted()
+    if (valid.size < 2) return null
+    if (valid.last() - valid.first() > AUTO_SYNC_AGREEMENT_FRAMES) return null
+    val middle = valid.size / 2
+    return if (valid.size % 2 == 1) {
+        valid[middle]
+    } else {
+        ((valid[middle - 1] + valid[middle]) / 2.0).roundToInt()
     }
 }

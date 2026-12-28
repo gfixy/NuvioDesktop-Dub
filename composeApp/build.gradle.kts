@@ -1420,6 +1420,7 @@ kotlin {
                 implementation(libs.ktor.client.cio)
                 implementation("com.google.re2j:re2j:1.8")
                 implementation("com.squareup.okhttp3:okhttp:4.12.0")
+                implementation("org.apache.commons:commons-compress:1.27.1")
                 implementation(libs.quickjs.kt)
                 implementation(libs.ksoup)
                 implementation(libs.sentry.jvm)

@@ -113,6 +113,11 @@ fun AudioTrackModal(
     dubLanguageLabel: String? = null,
     dubSearchEnabled: Boolean = false,
     onDubSearchChanged: (Boolean) -> Unit = {},
+    dubSearching: Boolean = false,
+    dubSearchingLabel: String = "",
+    canRejectDub: Boolean = false,
+    dubRejectLabel: String = "",
+    onDubReject: () -> Unit = {},
     dubAutoSyncEnabled: Boolean = false,
     onDubAutoSyncChanged: (Boolean) -> Unit = {},
     externalAudioLanguage: String? = null,
@@ -177,6 +182,11 @@ fun AudioTrackModal(
                         dubLanguageLabel = dubLanguageLabel,
                         dubSearchEnabled = dubSearchEnabled,
                         onDubSearchChanged = onDubSearchChanged,
+                        dubSearching = dubSearching,
+                        dubSearchingLabel = dubSearchingLabel,
+                        canRejectDub = canRejectDub,
+                        dubRejectLabel = dubRejectLabel,
+                        onDubReject = onDubReject,
                         dubAutoSyncEnabled = dubAutoSyncEnabled,
                         onDubAutoSyncChanged = onDubAutoSyncChanged,
                     )
@@ -577,6 +587,11 @@ private fun DubControlsSection(
     dubLanguageLabel: String?,
     dubSearchEnabled: Boolean,
     onDubSearchChanged: (Boolean) -> Unit,
+    dubSearching: Boolean,
+    dubSearchingLabel: String,
+    canRejectDub: Boolean,
+    dubRejectLabel: String,
+    onDubReject: () -> Unit,
     dubAutoSyncEnabled: Boolean,
     onDubAutoSyncChanged: (Boolean) -> Unit,
 ) {
@@ -593,6 +608,47 @@ private fun DubControlsSection(
                 checked = dubSearchEnabled,
                 onCheckedChange = onDubSearchChanged,
             )
+        }
+        if (dubSearching && dubSearchingLabel.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = dubSearchingLabel,
+                    color = Color.White.copy(alpha = 0.86f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        if (canRejectDub && dubRejectLabel.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                    .clickable(onClick = onDubReject)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = dubRejectLabel,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         DubSwitchRow(
             icon = Icons.Rounded.Refresh,

@@ -343,6 +343,7 @@ const audioPanelState = {
   audioExternalLanguage: "tur",
   audioExternalLabel: "Türkçe Dublaj",
   audioSourceUntitledLabel: "Ses dosyası",
+  audioSourceUnknownLanguageLabel: "Bilinmeyen dil",
   audioTracks: [
     {
       index: 0,
@@ -450,6 +451,91 @@ test("audio panel shows localized embedded track details and names the external 
   ]);
 });
 
+test("external audio track heading follows the track's own language", async t => {
+  const page = await player(t);
+  const mixedState = {
+    ...audioPanelState,
+    audioExternalLanguage: "eng",
+    audioExternalLabel: "İngilizce Dublaj",
+  };
+  await page.evaluate(state => window.playerControls(state), mixedState);
+  await page.click('.action[data-command="audio"]');
+  await controlEvents(page);
+
+  const rows = page.locator("#audioTrackList .audio-track-row");
+  assert.equal(await rows.nth(1).locator(".audio-track-name").textContent(), "Türkçe Dublaj · FilmC (AAC Stereo)");
+  assert.equal(await rows.nth(1).locator(".audio-track-language").textContent(), "Türkçe");
+});
+
+test("audio source list groups the sources by audio language", async t => {
+  const page = await player(t);
+  const groupedState = {
+    ...audioPanelState,
+    sourceItems: [
+      {
+        index: 0,
+        label: "FilmC 1080p",
+        subtitle: "",
+        addonName: "Torrentio",
+        isAudioSource: false,
+        canBeAudioSource: true,
+        audioLabel: "İngilizce Dublaj · FilmC",
+        audioLanguage: "İngilizce",
+      },
+      {
+        index: 1,
+        label: "FilmC 1080p",
+        subtitle: "",
+        addonName: "Torrentio",
+        isAudioSource: true,
+        canBeAudioSource: true,
+        audioLabel: "Türkçe Dublaj · FilmC",
+        audioLanguage: "Türkçe",
+      },
+      {
+        index: 2,
+        label: "FilmD 720p",
+        subtitle: "",
+        addonName: "4Movie",
+        isAudioSource: false,
+        canBeAudioSource: true,
+        audioLabel: "FilmD 720p",
+        audioLanguage: "",
+      },
+      {
+        index: 3,
+        label: "FilmE 1080p",
+        subtitle: "",
+        addonName: "4Movie",
+        isAudioSource: false,
+        canBeAudioSource: true,
+        audioLabel: "İngilizce Dublaj · FilmE",
+        audioLanguage: "İngilizce",
+      },
+    ],
+  };
+  await page.evaluate(state => window.playerControls(state), groupedState);
+  await page.click('.action[data-command="audio"]');
+  await controlEvents(page);
+
+  const headings = await page.locator("#audioSourceList .audio-source-language-title").allTextContents();
+  assert.deepEqual(headings, ["İngilizce", "Türkçe", "Bilinmeyen dil"]);
+
+  const rows = page.locator("#audioSourceList .audio-track-row");
+  assert.equal(await rows.count(), 5);
+  assert.equal(await rows.nth(0).locator(".audio-track-name").textContent(), "Videonun kendi sesi");
+  assert.equal(await rows.nth(1).locator(".audio-track-name").textContent(), "İngilizce Dublaj · FilmC · Torrentio");
+  assert.equal(await rows.nth(2).locator(".audio-track-name").textContent(), "İngilizce Dublaj · FilmE · 4Movie");
+  assert.equal(await rows.nth(3).locator(".audio-track-name").textContent(), "Türkçe Dublaj · FilmC · Torrentio");
+  assert.equal(await rows.nth(3).evaluate(el => el.classList.contains("selected")), true);
+  assert.equal(await rows.nth(4).locator(".audio-track-name").textContent(), "FilmD 720p · 4Movie");
+
+  await rows.nth(2).click();
+  assert.deepEqual(await controlEvents(page), [
+    { type: "selectAudioSource", value: 3 },
+  ]);
+});
+
 test("audio panel keeps the requested dub switches and audio adjustments", async t => {
   const page = await player(t);
   await page.evaluate(state => window.playerControls(state), audioPanelState);
@@ -516,6 +602,51 @@ test("audio panel keeps the requested dub switches and audio adjustments", async
     { type: "audioNightModeCycle", value: 0 },
     { type: "audioKeepBetweenSessionsToggle", value: 0 },
   ]);
+});
+
+test("dub search status and reject action stay in sync with the audio panel", async t => {
+  const page = await player(t);
+
+  assert.equal(await page.locator("#dubSearchStatus").count(), 0);
+
+  await page.evaluate(state => window.playerControls(state), {
+    ...audioPanelState,
+    audioDubSearching: true,
+    audioDubSearchingLabel: "Dublaj aranıyor…",
+    canRejectDub: true,
+    audioDubRejectLabel: "Bu Türkçe değil",
+  });
+  await page.click('.action[data-command="audio"]');
+  await controlEvents(page);
+
+  const modal = page.locator("#audioModal");
+  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0.46)");
+  const panel = page.locator("#audioModal .track-panel");
+  assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+  assert.equal(await panel.evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
+  assert.equal(await panel.evaluate(el => getComputedStyle(el).boxShadow), "none");
+
+  const status = page.locator("#audioDubStatus");
+  const reject = page.locator("#audioDubRejectButton");
+  assert.equal(await status.isVisible(), true);
+  assert.equal(await page.locator("#audioDubStatusText").textContent(), "Dublaj aranıyor…");
+  assert.equal(await reject.isVisible(), true);
+  assert.equal(await reject.textContent(), "Bu Türkçe değil");
+  await reject.click();
+  assert.deepEqual(await controlEvents(page), [
+    { type: "audioDubReject", value: 0 },
+  ]);
+
+  await page.evaluate(() => window.playerControls({
+    audioDubSearching: false,
+    audioDubSearchingLabel: "",
+    canRejectDub: false,
+    audioDubRejectLabel: "",
+  }));
+  assert.equal(await status.isVisible(), false);
+  assert.equal(await reject.isVisible(), false);
+  assert.equal(await page.locator("#audioDubStatusText").textContent(), "");
+  assert.equal(await reject.textContent(), "");
 });
 
 test("audio adjustment buttons disable at their limits and while center mix is unavailable", async t => {

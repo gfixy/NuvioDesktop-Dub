@@ -336,6 +336,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val audioDubLanguageForControls = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
         ?: normalizeLanguageCode(playerSettingsUiState.subtitleTranslationLanguage)
         ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    val audioDubLanguageLabelForControls = languageLabelForCode(audioDubLanguageForControls)
+    val audioDubSearchingLabel = stringResource(Res.string.player_audio_dub_searching)
+    val audioDubRejectLabel = stringResource(Res.string.player_audio_dub_not_language, audioDubLanguageLabelForControls)
     val audioDelayRangeHint = stringResource(
         Res.string.player_audio_delay_range_hint,
         formatAudioRangeSeconds(AUDIO_DELAY_MIN_MS),
@@ -492,15 +495,20 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             ),
             dubSearchLabel = stringResource(
                 Res.string.player_audio_search_dub,
-                languageLabelForCode(audioDubLanguageForControls),
+                audioDubLanguageLabelForControls,
             ),
             dubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
+            dubSearching = autoDubSearching,
+            dubSearchingLabel = audioDubSearchingLabel,
+            dubRejectLabel = audioDubRejectLabel,
+            canRejectDub = activeSourceAudioUrl != null && activeAudioSourceStream != null,
             dubAutoSyncLabel = stringResource(Res.string.player_audio_dub_auto_sync),
             dubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
             externalLanguage = activeAudioSourceLanguage.orEmpty(),
             externalLabel = audioExternalLabel,
             languageLocale = Locale.current.toLanguageTag(),
             sourceUntitledLabel = audioSourceUntitledLabel,
+            sourceUnknownLanguageLabel = stringResource(Res.string.player_audio_source_unknown_language),
             roleCommentaryLabel = stringResource(Res.string.player_audio_role_commentary),
             roleAudioDescriptionLabel = stringResource(Res.string.player_audio_role_audio_description),
         ),
@@ -1292,6 +1300,7 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
                 null
             }
             if (requested >= 0 && stream == null) return true
+            autoDubActiveStreamKey = null
             selectPlayerAudioSource(stream)
             playerControlsCloseModalsToken += 1
         }
@@ -1458,6 +1467,7 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
         "audioKeepBetweenSessionsToggle" ->
             setKeepAudioAmplification(!playerSettingsUiState.persistAudioAmplification)
         "audioDubSearchToggle" -> toggleAutoDubFromControls()
+        "audioDubReject" -> rejectActiveAutoDubAudioSource()
         "audioDubAutoSyncToggle" -> {
             val enabled = !playerSettingsUiState.audioSourceAutoSyncEnabled
             PlayerSettingsRepository.setAudioSourceAutoSyncEnabled(enabled)
@@ -1939,8 +1949,12 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
         val isActiveAudioSource = isActiveAudioSourceStream(stream)
         val detectedAudioLanguage = stream.detectedAudioLanguageCode()
         val detectedLanguageCode = normalizeLanguageCode(detectedAudioLanguage)
-        val audioLanguageCode = detectedLanguageCode
-            ?: if (isActiveAudioSource) activeAudioLanguageCode else null
+        // For the playing audio source the real track language wins over the text guess.
+        val audioLanguageCode = if (isActiveAudioSource) {
+            activeAudioLanguageCode ?: detectedLanguageCode
+        } else {
+            detectedLanguageCode
+        }
         val audioLanguageLabel = audioLanguageCode?.let { languageLabelForCode(it) }.orEmpty()
         val streamAudioLabel = if (audioLanguageCode != null) {
             val baseLabel = if (detectedLanguageCode == null || stream.audioTextHasDubMarker()) {
@@ -2452,6 +2466,9 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
     val dubLanguageForControls = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
         ?: normalizeLanguageCode(playerSettingsUiState.subtitleTranslationLanguage)
         ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    val dubLanguageLabelForControls = languageLabelForCode(dubLanguageForControls)
+    val dubSearchingLabelForControls = stringResource(Res.string.player_audio_dub_searching)
+    val dubRejectLabelForControls = stringResource(Res.string.player_audio_dub_not_language, dubLanguageLabelForControls)
     PlayerChaptersPanel(
         visible = showChaptersPanel && chapters.isNotEmpty(),
         chapters = chapters,
@@ -2507,21 +2524,14 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         nightMode = playerSettingsUiState.nightMode,
         onNightModeChanged = { mode -> setNightMode(mode) },
         showDubControls = !playerSettingsUiState.externalPlayerEnabled,
-        dubLanguageLabel = languageLabelForCode(dubLanguageForControls),
+        dubLanguageLabel = dubLanguageLabelForControls,
         dubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
-        onDubSearchChanged = { enabled ->
-            if (enabled) {
-                PlayerSettingsRepository.setAutoDubLanguage(dubLanguageForControls)
-                playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = dubLanguageForControls)
-                autoDubAttemptedKey = null
-                startAutoDubIfNeeded()
-            } else {
-                autoDubJob?.cancel()
-                autoDubJob = null
-                PlayerSettingsRepository.setAutoDubLanguage(null)
-                playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = null)
-            }
-        },
+        onDubSearchChanged = { enabled -> setAutoDubEnabledFromControls(enabled) },
+        dubSearching = autoDubSearching,
+        dubSearchingLabel = dubSearchingLabelForControls,
+        canRejectDub = activeSourceAudioUrl != null && activeAudioSourceStream != null,
+        dubRejectLabel = dubRejectLabelForControls,
+        onDubReject = { rejectActiveAutoDubAudioSource() },
         dubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
         onDubAutoSyncChanged = { enabled ->
             PlayerSettingsRepository.setAudioSourceAutoSyncEnabled(enabled)

@@ -11,6 +11,8 @@ internal interface AudioSourceSyncAnalyzer {
         targetUrl: String,
         targetHeaders: Map<String, String>,
         durationMs: Long,
+        referenceLanguage: String? = null,
+        targetLanguage: String? = null,
     ): Int?
 }
 

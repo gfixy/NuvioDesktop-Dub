@@ -128,6 +128,8 @@ internal class PlayerScreenRuntime(
     lateinit var scope: CoroutineScope
     lateinit var hapticFeedback: HapticFeedback
 
+    internal fun hasCoroutineScope(): Boolean = ::scope.isInitialized
+
     var playerSettingsUiState by mutableStateOf(PlayerSettingsUiState())
     var externalLaunchJob: Job? = null
     var p2pSettingsUiState by mutableStateOf(P2pSettingsUiState())
@@ -170,6 +172,13 @@ internal class PlayerScreenRuntime(
     var activeAudioSourceStream by mutableStateOf<StreamItem?>(null)
     /** Picks the audio track of the picked audio source as soon as the combined stream lists it. */
     var audioSourceAutoSelectPending by mutableStateOf(false)
+    /** Torrent opened by the P2P engine as the audio source, when no video torrent is running. */
+    var audioSourceP2pStream by mutableStateOf<StreamItem?>(null)
+    var audioSourceP2pInfoHash by mutableStateOf<String?>(null)
+    var audioSourceP2pFileIdx by mutableStateOf<Int?>(null)
+    var audioSourceP2pFilename by mutableStateOf<String?>(null)
+    var audioSourceP2pTrackers by mutableStateOf<List<String>>(emptyList())
+    var audioSourceNotifyOnApplied by mutableStateOf(false)
     var activeSourceHeaders by mutableStateOf(sanitizePlaybackHeaders(sourceHeaders))
     var activeSourceResponseHeaders by mutableStateOf(sanitizePlaybackResponseHeaders(sourceResponseHeaders))
     var activeStreamType by mutableStateOf(streamType)
@@ -313,6 +322,8 @@ internal class PlayerScreenRuntime(
     var nextEpisodeAutoPlayAutomatic by mutableStateOf(false)
     var nextEpisodePreloadJob by mutableStateOf<Job?>(null)
     var nextEpisodePreloadTriggered by mutableStateOf(false)
+    var nextEpisodeDubPrefetchJob by mutableStateOf<Job?>(null)
+    var nextEpisodeDubPrefetchKey by mutableStateOf<String?>(null)
     var consecutiveAutoPlayCount by mutableStateOf(0)
     var stillWatchingCountdown by mutableStateOf<Int?>(null)
     var stillWatchingJob by mutableStateOf<Job?>(null)
@@ -388,7 +399,13 @@ internal class PlayerScreenRuntime(
     var activeAudioSourceHeaders by mutableStateOf<Map<String, String>>(emptyMap())
     var audioAutoSyncJob: Job? = null
     var autoDubJob: Job? = null
-    var autoDubAttemptedKey by mutableStateOf<String?>(null)
+    var autoDubJobKey: String? = null
+    /** True while the dub search is running or about to load a found dub. */
+    var autoDubSearching by mutableStateOf(false)
+    /** Stream picked by auto dub as the audio source; null when the viewer picked it. */
+    var autoDubActiveStreamKey: String? = null
+    /** Streams whose audio file turned out not to be in the wanted language. */
+    val autoDubRejectedStreamKeys = mutableSetOf<String>()
     var audioAutoSyncAppliedDelayMs: Int? = null
     var audioAutoSyncPreviousDelayMs: Int? = null
     var audioOutputKey: String? = null
