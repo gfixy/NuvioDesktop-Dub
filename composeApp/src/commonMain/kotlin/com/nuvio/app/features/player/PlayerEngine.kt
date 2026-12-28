@@ -25,6 +25,8 @@ interface PlayerEngineController {
     fun getSubtitleTracks(): List<SubtitleTrack>
     fun applyAudioLanguagePreferences(languages: List<String>)
     fun selectAudioTrack(index: Int)
+    /** Attaches or removes an external audio file without restarting the playing video (desktop). */
+    fun setExternalAudioUrl(url: String?) {}
     fun selectSubtitleTrack(index: Int)
     fun setSubtitleUri(url: String)
     /** Stable video identity (not the signed stream URL) used to reuse saved subtitle translations. */
@@ -173,6 +175,10 @@ data class PlayerControlAudioState(
     val keepBetweenSessionsLabel: String = "",
     val dubSearchLabel: String = "",
     val dubSearchEnabled: Boolean = false,
+    val dubSearching: Boolean = false,
+    val dubSearchingLabel: String = "",
+    val dubRejectLabel: String = "",
+    val canRejectDub: Boolean = false,
     val dubAutoSyncLabel: String = "",
     val dubAutoSyncEnabled: Boolean = false,
     /** Language code of the picked external audio file, used to name its track. */
@@ -183,6 +189,8 @@ data class PlayerControlAudioState(
     val languageLocale: String = "",
     /** Localized fallback for an audio source or external track that has no name. */
     val sourceUntitledLabel: String = "",
+    /** Localized heading for audio sources with no known language. */
+    val sourceUnknownLanguageLabel: String = "",
     /** Localized role suffix for a commentary track row, as the fork shows it. */
     val roleCommentaryLabel: String = "",
     /** Localized role suffix for an audio description track row. */

@@ -257,6 +257,8 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     flushWatchProgress()
     stopActiveP2pStream()
+    // The P2P engine carries one torrent at a time: a torrent dub gives way to a torrent video.
+    if (audioSourceP2pInfoHash != null) clearPlayerAudioSource()
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
     saveP2pStreamForReuse(
@@ -309,6 +311,8 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
     resetEpisodePanelAndNextEpisodeState()
     flushWatchProgress()
     stopActiveP2pStream()
+    // The P2P engine carries one torrent at a time: a torrent dub gives way to a torrent video.
+    if (audioSourceP2pInfoHash != null) clearPlayerAudioSource()
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
     val epVideoId = episode.id

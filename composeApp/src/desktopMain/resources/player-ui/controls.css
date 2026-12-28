@@ -299,6 +299,22 @@ button:disabled {
   pointer-events: none;
 }
 
+.dub-search-spinner {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border: 2px solid rgba(255, 255, 255, .24);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: dub-search-spin 900ms linear infinite;
+}
+
+@keyframes dub-search-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 [hidden] {
   display: none !important;
 }
@@ -2263,7 +2279,9 @@ button:disabled {
 #audioModal {
   padding-right: clamp(28px, 3.875vw, 62px);
   padding-left: clamp(28px, 3.875vw, 62px);
-  background: #000;
+  /* Keep the film visible behind the audio panel. */
+  background-color: rgba(0, 0, 0, .46);
+  background-image: linear-gradient(90deg, rgba(0, 0, 0, .32) 0%, rgba(0, 0, 0, .08) 55%, transparent 100%);
 }
 
 .audio-rail-panel {
@@ -2313,6 +2331,14 @@ button:disabled {
   max-height: none;
   overflow: visible;
   padding: 0;
+}
+
+.audio-source-language-title {
+  padding: 6px 2px 0;
+  color: rgba(255, 255, 255, .58);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .02em;
 }
 
 .audio-adjustments {
@@ -2572,6 +2598,43 @@ button:disabled {
 
 .audio-toggle-row.is-on .audio-switch-thumb {
   transform: translateX(22px);
+}
+
+.audio-dub-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 22px;
+  color: rgba(255, 255, 255, .86);
+  font-size: 19px;
+  line-height: 26px;
+}
+
+.audio-dub-status .dub-search-spinner {
+  width: 18px;
+  height: 18px;
+}
+
+.audio-dub-reject-button {
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 18px;
+  border: 1.5px solid rgba(229, 72, 77, .72);
+  border-radius: 16px;
+  background: transparent;
+  color: #ff8b8f;
+  font: inherit;
+  font-size: 21px;
+  line-height: 28px;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-standard) ease,
+    border-color var(--motion-standard) ease;
+}
+
+.audio-dub-reject-button:hover {
+  border-color: rgba(229, 72, 77, .92);
+  background: rgba(229, 72, 77, .12);
 }
 
 @media (min-width: 900px) {

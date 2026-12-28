@@ -25,9 +25,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.streams_addon_timeout
 import nuvio.composeapp.generated.resources.streams_failed_to_load_scraper
 import org.jetbrains.compose.resources.getString
+
+private const val ADDON_STREAM_TIMEOUT_MS = 20_000L
 
 /** One source search: the same title, episode and source setup for the same profile. */
 internal data class StreamSearchKey(
@@ -247,7 +251,11 @@ private fun CoroutineScope.launchStreamSearchTasks(
             )
             log.d { "Fetching streams from: $url" }
             val group = runCatchingUnlessCancelled {
-                val payload = fetchAddonResponseText(url = url, forceRefresh = forceRefresh)
+                // An add-on that does not answer in time must not keep the list loading: its
+                // own group ends with an error while the other sources keep their results.
+                val payload = withTimeoutOrNull(ADDON_STREAM_TIMEOUT_MS) {
+                    fetchAddonResponseText(url = url, forceRefresh = forceRefresh)
+                } ?: error(getString(Res.string.streams_addon_timeout, addon.addonName))
                 StreamParser.parse(
                     payload = payload,
                     addonName = addon.addonName,

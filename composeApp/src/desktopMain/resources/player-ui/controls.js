@@ -108,6 +108,9 @@ const audioDubSearchToggle = document.getElementById("audioDubSearchToggle");
 const audioDubAutoSyncLabel = document.getElementById("audioDubAutoSyncLabel");
 const audioDubAutoSyncState = document.getElementById("audioDubAutoSyncState");
 const audioDubAutoSyncToggle = document.getElementById("audioDubAutoSyncToggle");
+const audioDubStatus = document.getElementById("audioDubStatus");
+const audioDubStatusText = document.getElementById("audioDubStatusText");
+const audioDubRejectButton = document.getElementById("audioDubRejectButton");
 const audioAdjustments = document.getElementById("audioAdjustments");
 const audioDelaySection = document.getElementById("audioDelaySection");
 const audioDelayLabel = document.getElementById("audioDelayLabel");
@@ -447,12 +450,17 @@ let state = {
   audioKeepBetweenSessionsLabel: "",
   audioDubSearchLabel: "",
   audioDubSearchEnabled: false,
+  audioDubSearching: false,
+  audioDubSearchingLabel: "",
+  audioDubRejectLabel: "",
+  canRejectDub: false,
   audioDubAutoSyncLabel: "",
   audioDubAutoSyncEnabled: false,
   audioLanguageLocale: "",
   audioExternalLanguage: "",
   audioExternalLabel: "",
   audioSourceUntitledLabel: "",
+  audioSourceUnknownLanguageLabel: "",
   audioRoleCommentaryLabel: "",
   audioRoleAudioDescriptionLabel: "",
   audioTracksPanelTitle: "Audio Tracks",
@@ -502,6 +510,8 @@ let state = {
   submitIntroContentKey: "",
   notificationMessage: "",
   notificationToken: 0,
+  autoDubSearching: false,
+  autoDubSearchingMessage: "",
 };
 let isScrubbing = false;
 let scrubPositionMs = 0;
@@ -1386,16 +1396,37 @@ const renderAudioSourceSections = () => {
     disabled: false,
     onClick: () => send("selectAudioSource", -1),
   });
-  sources.forEach(item => {
-    const index = Number(item.index) || 0;
-    const row = sourceAudioRowText(item);
-    appendAudioSourceRow(audioSourceList, {
-      label: row.name,
-      language: row.language,
-      details: row.details,
+  const entries = sources
+    .filter(item => Boolean(item.isAudioSource) || item.canBeAudioSource)
+    .map(item => ({
+      index: Number(item.index) || 0,
       selected: Boolean(item.isAudioSource),
-      disabled: !item.canBeAudioSource,
-      onClick: () => send("selectAudioSource", index),
+      row: sourceAudioRowText(item),
+    }));
+  const groups = [];
+  entries.forEach(entry => {
+    let group = groups.find(candidate => candidate.language === entry.row.language);
+    if (!group) {
+      group = { language: entry.row.language, entries: [] };
+      groups.push(group);
+    }
+    group.entries.push(entry);
+  });
+  const unknownLanguage = String(state.audioSourceUnknownLanguageLabel || "").trim() || "Unknown language";
+  groups.forEach(group => {
+    const heading = document.createElement("div");
+    heading.className = "audio-source-language-title";
+    heading.textContent = group.language || unknownLanguage;
+    audioSourceList.appendChild(heading);
+    group.entries.forEach(entry => {
+      appendAudioSourceRow(audioSourceList, {
+        label: entry.row.name,
+        language: entry.row.language,
+        details: entry.row.details,
+        selected: entry.selected,
+        disabled: false,
+        onClick: () => send("selectAudioSource", entry.index),
+      });
     });
   });
 };
@@ -1551,7 +1582,26 @@ const embeddedAudioTrackHeading = track => {
 
 const externalAudioTrackHeading = track => {
   const untitled = String(state.sourceUntitledLabel || "").trim() || "Audio file";
-  const externalLabel = sanitizeAudioSourceText(state.audioExternalLabel, "");
+  const usableLanguage = code => code && code !== "und" && code !== "unknown" && code !== "__unknown__";
+  let externalLabel = sanitizeAudioSourceText(state.audioExternalLabel, "");
+  const externalLanguage = normalizedLanguageCode(state.audioExternalLanguage);
+  const ownLanguage = normalizedLanguageCode(track && track.language);
+  // A multi-audio dub file has one heading per track: name it by the track's own language,
+  // not by the language of the selected track ("Türkçe Dublaj" next to "İngilizce Dublaj").
+  if (usableLanguage(ownLanguage) && usableLanguage(externalLanguage) && ownLanguage !== externalLanguage) {
+    const ownLanguageName = displayLanguageName(ownLanguage, "");
+    const externalLanguageName = displayLanguageName(externalLanguage, "");
+    if (ownLanguageName) {
+      let suffix = "";
+      if (externalLanguageName && externalLabel.toLowerCase().startsWith(externalLanguageName.toLowerCase())) {
+        suffix = externalLabel.slice(externalLanguageName.length);
+      } else {
+        const words = externalLabel.split(/\s+/).slice(1).join(" ");
+        suffix = words ? ` ${words}` : "";
+      }
+      externalLabel = `${ownLanguageName}${suffix}`.trim();
+    }
+  }
   const item = activeAudioSourceItem();
   const addonName = item ? item.addonName : "";
   const itemAudioLabel = item ? sanitizeAudioSourceText(item.audioLabel, addonName) : "";
@@ -1622,6 +1672,20 @@ const renderAudioAdjustments = () => {
   audioDubAutoSyncState.textContent = dubAutoSyncEnabled ? onLabel : offLabel;
   audioDubAutoSyncToggle.classList.toggle("is-on", dubAutoSyncEnabled);
   audioDubAutoSyncToggle.setAttribute("aria-checked", dubAutoSyncEnabled ? "true" : "false");
+
+  if (audioDubStatus && audioDubStatusText) {
+    const dubSearching = state.audioDubSearching === true;
+    const dubSearchingLabel = String(state.audioDubSearchingLabel || "").trim();
+    const showDubSearching = dubSearching && Boolean(dubSearchingLabel);
+    audioDubStatus.hidden = !showDubSearching;
+    audioDubStatus.classList.toggle("visible", showDubSearching);
+    audioDubStatusText.textContent = showDubSearching ? dubSearchingLabel : "";
+  }
+  if (audioDubRejectButton) {
+    // The only wrong-audio button sits on the screen, not inside the audio panel.
+    audioDubRejectButton.hidden = true;
+    audioDubRejectButton.textContent = "";
+  }
 
   const showDelay = state.showAudioDelay === true;
   const showAmplification = state.showAudioAmplification === true;
@@ -3346,7 +3410,8 @@ const renderChrome = () => {
   root.classList.toggle("info-open", activeModal === "streamInfo");
   root.classList.toggle("source-visible", Boolean(!showError && !isPlaying && !state.isLoading && (state.streamTitle || state.providerName)));
   root.classList.toggle("cursor-hidden", !showError && !state.controlsVisible && !activeModal);
-  const showOpening = renderOpeningOverlay(showError);
+  const showOpening =   renderOpeningOverlay(showError);
+
   if (state.pauseOverlayEnabled || showError) renderPauseMetadataOverlay(showOpening || showError);
   syncParentalGuide(showOpening || showError);
 
@@ -4012,6 +4077,10 @@ audioDubSearchToggle.addEventListener("click", event => {
 audioDubAutoSyncToggle.addEventListener("click", event => {
   event.stopPropagation();
   send("audioDubAutoSyncToggle", 0);
+});
+audioDubRejectButton.addEventListener("click", event => {
+  event.stopPropagation();
+  send("audioDubReject", 0);
 });
 audioDelayMinus.addEventListener("click", event => {
   event.stopPropagation();

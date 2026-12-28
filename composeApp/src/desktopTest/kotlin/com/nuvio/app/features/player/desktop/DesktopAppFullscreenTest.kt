@@ -8,6 +8,15 @@ import kotlin.test.assertEquals
 
 class DesktopAppFullscreenTest {
     @Test
+    fun `startup placement stays windowed unless the last exit was maximized`() {
+        assertEquals(WindowPlacement.Floating, desktopLaunchWindowPlacement(null, DesktopHostOs.WINDOWS))
+        assertEquals(WindowPlacement.Floating, desktopLaunchWindowPlacement(false, DesktopHostOs.WINDOWS))
+        assertEquals(WindowPlacement.Maximized, desktopLaunchWindowPlacement(true, DesktopHostOs.WINDOWS))
+        assertEquals(WindowPlacement.Maximized, desktopLaunchWindowPlacement(true, DesktopHostOs.LINUX))
+        assertEquals(WindowPlacement.Floating, desktopLaunchWindowPlacement(true, DesktopHostOs.MACOS))
+    }
+
+    @Test
     fun linuxReleasesDeviceFullscreenBeforeRestoringMaximizedPlacement() {
         val state = WindowState(placement = WindowPlacement.Maximized, width = 900.dp)
         val controller = DesktopAppFullscreenController()

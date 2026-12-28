@@ -18,6 +18,8 @@ internal actual object PlayerTrackPreferenceStorage {
     private const val subtitleIsForcedKey = "subtitle_is_forced"
     private const val subtitleDelayMsKey = "subtitle_delay_ms"
     private const val audioDelayMsKey = "audio_delay_ms"
+    private const val preferredDubAddonsKey = "preferred_dub_addons"
+    private const val autoDubSourceKey = "auto_dub_source"
 
     actual fun load(contentId: String): PersistedPlayerTrackPreference? {
         val id = contentId.normalizedStorageId() ?: return null
@@ -107,6 +109,37 @@ internal actual object PlayerTrackPreferenceStorage {
         } else {
             defaults.setInteger(delayMs.coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS).toLong(), forKey = key)
         }
+    }
+
+    actual fun loadPreferredDubAddons(): List<String> =
+        NSUserDefaults.standardUserDefaults
+            .stringForKey(ProfileScopedKey.of(preferredDubAddonsKey))
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toList()
+            .orEmpty()
+
+    actual fun savePreferredDubAddons(entries: List<String>) {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of(preferredDubAddonsKey)
+        if (entries.isEmpty()) {
+            defaults.removeObjectForKey(key)
+        } else {
+            defaults.setObject(entries.joinToString("\n"), forKey = key)
+        }
+    }
+
+    actual fun loadAutoDubSource(key: String): PersistedAutoDubSource? {
+        val id = key.normalizedStorageId() ?: return null
+        return decodePersistedAutoDubSource(
+            NSUserDefaults.standardUserDefaults.stringForKey(scopedKey(autoDubSourceKey, id)),
+        )
+    }
+
+    actual fun saveAutoDubSource(key: String, source: PersistedAutoDubSource?) {
+        val id = key.normalizedStorageId() ?: return
+        saveOptionalString(autoDubSourceKey, id, source?.encode())
     }
 
     private fun loadString(field: String, contentId: String): String? =

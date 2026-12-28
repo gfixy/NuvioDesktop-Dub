@@ -125,7 +125,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
     }
 
-    LaunchedEffect(activePlaybackKey, activeSourceUrl, activeSourceAudioUrl, activeSourceHeaders, activeSourceResponseHeaders) {
+    // Audio-only changes are applied live to the running player, so they must not reset playback.
+    LaunchedEffect(activePlaybackKey, activeSourceUrl, activeSourceHeaders, activeSourceResponseHeaders) {
         errorMessage = null
         playerController = null
         playerControllerSourceUrl = null
@@ -183,17 +184,26 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
     }
 
+    // Auto dub looks for the dub stream at once, in the same search the sources panel uses.
+    // Playback waits for a short budget so the film opens with the dub; nothing is searched twice.
+    LaunchedEffect(activePlaybackKey, activeSourceAudioUrl, playerSettingsUiState.autoDubLanguage) {
+        prepareAutoDubSourceSearchIfNeeded()
+    }
+
     LaunchedEffect(
         activeTorrentInfoHash,
         activeTorrentFileIdx,
         activeTorrentFilename,
         activeTorrentTrackers,
         p2pSettingsUiState.p2pEnabled,
+        audioSourceP2pInfoHash,
+        audioSourceP2pFileIdx,
+        audioSourceP2pFilename,
+        audioSourceP2pTrackers,
     ) {
         val infoHash = activeTorrentInfoHash
         if (infoHash == null) {
-            p2pResolvedSourceUrl = null
-            P2pStreamingEngine.stopStream()
+            runAudioSourceP2pEngine()
             return@LaunchedEffect
         }
         if (!P2pSettingsRepository.isVisible || !p2pSettingsUiState.p2pEnabled) {
@@ -370,6 +380,20 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
     }
 
+    // The engine lists the tracks as soon as it opens the file, often while the source is
+    // still loading. Pick them up early so the audio panel shows them and the dub is chosen
+    // without waiting for playback to start.
+    LaunchedEffect(playerController, playerControllerSourceUrl, activeSourceUrl, activeSourceAudioUrl) {
+        val controller = playerController ?: return@LaunchedEffect
+        if (playerControllerSourceUrl != activeSourceUrl) return@LaunchedEffect
+        repeat(60) {
+            if (playerController !== controller) return@LaunchedEffect
+            refreshTracks()
+            if (audioTracks.isNotEmpty() || !playbackSnapshot.isLoading) return@LaunchedEffect
+            delay(500)
+        }
+    }
+
     LaunchedEffect(playbackSnapshot.isLoading, playerController, playerControllerSourceUrl, activeSourceUrl) {
         if (!playbackSnapshot.isLoading) loadChaptersIfNeeded()
     }
@@ -378,10 +402,10 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     // keep looking for its track until it is selected.
     LaunchedEffect(playerController, audioSourceAutoSelectPending, activeSourceAudioUrl) {
         if (playerController == null || !audioSourceAutoSelectPending) return@LaunchedEffect
-        repeat(40) {
+        repeat(20) {
             refreshTracks()
             if (!audioSourceAutoSelectPending) return@LaunchedEffect
-            delay(250)
+            delay(500)
         }
         if (audioSourceAutoSelectPending) audioSourceAutoSelectPending = false
     }
@@ -501,7 +525,11 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     }
 
     DisposableEffect(Unit) {
-        PlayerStreamsRepository.pauseSearchForPlayback()
+        // With automatic dub on, the source search started for the dub must keep running while
+        // the film plays; pausing here would cancel that search before it returns anything.
+        if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) == null) {
+            PlayerStreamsRepository.pauseSearchForPlayback()
+        }
         onDispose {
             args.launchId?.let { launchId ->
                 PlayerLaunchStore.update(launchId) { currentLaunch(it) }
@@ -958,6 +986,49 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
 
     LaunchedEffect(stillWatchingCountdown != null, playbackSnapshot.isPlaying) {
         onStillWatchingPlaybackChanged(playbackSnapshot.isPlaying)
+    }
+}
+
+/**
+ * Starts the P2P engine for a torrent picked as the audio source while the video itself plays
+ * from a direct link, or stops the engine when the audio source is cleared.
+ */
+private suspend fun PlayerScreenRuntime.runAudioSourceP2pEngine() {
+    p2pResolvedSourceUrl = null
+    val audioHash = audioSourceP2pInfoHash
+    if (audioHash == null || !P2pSettingsRepository.isVisible || !p2pSettingsUiState.p2pEnabled) {
+        P2pStreamingEngine.stopStream()
+        if (audioHash != null) clearPlayerAudioSource()
+        return
+    }
+    val audioStream = audioSourceP2pStream
+    val requestedFileIdx = audioSourceP2pFileIdx
+    val requestedFilename = audioSourceP2pFilename
+    val requestedTrackers = audioSourceP2pTrackers
+    try {
+        val localUrl = P2pStreamingEngine.startStream(
+            P2pStreamRequest(
+                infoHash = audioHash,
+                fileIdx = requestedFileIdx,
+                filename = requestedFilename,
+                trackers = requestedTrackers,
+            ),
+        )
+        if (activeTorrentInfoHash == null && audioSourceP2pInfoHash == audioHash && audioStream != null) {
+            finishAudioSourceSelection(audioStream, localUrl, audioSourceNotifyOnApplied)
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        if (activeTorrentInfoHash == null && audioSourceP2pInfoHash == audioHash) {
+            clearPlayerAudioSource()
+            NuvioToastController.show(
+                getString(
+                    Res.string.player_error_failed_start_torrent,
+                    error.message ?: genericUnknownLabel,
+                ),
+            )
+        }
     }
 }
 

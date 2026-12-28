@@ -31,8 +31,18 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         !initialSeekApplied || isScrubbingTimeline || errorMessage != null ||
         isShortPlaceholderDuration(playbackSnapshot.durationMs)
     ) return false
-    // Preload: trigger source fetch before the button appears
-    if (playerSettingsUiState.preloadNextEpisodeSources && !nextEpisodePreloadTriggered && nextEpisodeInfo != null && !isNetworkOffline()) {
+    // Preload: trigger the source fetch before the button appears, and fetch the next episode's
+    // streams early while auto dub is on so its dub can be picked before the episode ends.
+    val autoDubLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+    val autoDubEnabled = autoDubLanguage != null &&
+        autoDubLanguage != AudioLanguageOption.DEFAULT &&
+        autoDubLanguage != AudioLanguageOption.DEVICE &&
+        autoDubLanguage != AudioLanguageOption.ORIGINAL
+    if (
+        (playerSettingsUiState.preloadNextEpisodeSources || autoDubEnabled) &&
+        nextEpisodeInfo != null &&
+        !isNetworkOffline()
+    ) {
         val preloadLeadMs = maxOf(playerSettingsUiState.streamAutoPlayTimeoutSeconds.toLong() * 1_000L, 10_000L)
             .coerceAtMost(30_000L)
         val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
@@ -52,7 +62,12 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         val shouldPreloadByPostCreditsSkip = postCreditsSkipStartMs != null &&
             playbackSnapshot.positionMs + preloadLeadMs >= postCreditsSkipStartMs
         if (shouldPreloadByCard || shouldPreloadByEnd || shouldPreloadByPostCreditsSkip) {
-            preloadNextEpisodeSources()
+            if (playerSettingsUiState.preloadNextEpisodeSources && !nextEpisodePreloadTriggered) {
+                preloadNextEpisodeSources()
+            }
+            if (autoDubEnabled) {
+                prefetchNextEpisodeDubIfNeeded()
+            }
         }
     }
     return playbackSnapshot.isEnded || PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
@@ -365,4 +380,5 @@ internal fun PlayerScreenRuntime.cancelNextEpisodePreload() {
     nextEpisodePreloadJob?.cancel()
     nextEpisodePreloadJob = null
     nextEpisodePreloadTriggered = false
+    cancelNextEpisodeDubPrefetch()
 }

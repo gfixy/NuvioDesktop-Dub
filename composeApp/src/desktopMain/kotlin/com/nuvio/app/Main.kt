@@ -37,10 +37,12 @@ import com.nuvio.app.features.discordrpc.DiscordPresenceManager
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.plugins.configureDesktopQuickJsLibrary
 import com.nuvio.app.features.player.PlatformPlayerSurface
+import com.nuvio.app.features.audiosync.DesktopDubLanguageModel
 import com.nuvio.app.features.player.desktop.DesktopAppFullscreenController
 import com.nuvio.app.features.player.desktop.DesktopHostOs
 import com.nuvio.app.features.player.desktop.DesktopWindowGeometry
 import com.nuvio.app.features.player.desktop.DesktopWindowModeStorage
+import com.nuvio.app.features.player.desktop.desktopLaunchWindowPlacement
 import com.nuvio.app.features.player.desktop.NativePlayerBridge
 import com.nuvio.app.features.player.desktop.applyNativeDesktopWindowChrome
 import com.nuvio.app.features.player.desktop.configureMacosWindowBeforePeer
@@ -94,6 +96,8 @@ fun main(args: Array<String>) {
     ProfileRepository.loadCachedProfiles()
     AppIconRepository.ensureLoaded()
     AutoSyncPreferencesDesktop.initialize()
+    // Download the speech model silently at first open so auto dub can verify a source at once.
+    runCatching { DesktopDubLanguageModel.ensureDownloaded() }
     DiscordPresenceManager.start()
 
     application {
@@ -108,28 +112,17 @@ fun main(args: Array<String>) {
                 ?: System.getenv("NUVIO_DESKTOP_SMOKE_PLAYER_URL")
             )
             ?.takeIf { it.isNotBlank() }
-        val wasFullscreenOnLastExit = remember { DesktopWindowModeStorage.loadWasFullscreen() }
         val wasMaximizedOnLastExit = remember { DesktopWindowModeStorage.loadWasMaximized() }
         val savedGeometry = remember { DesktopWindowModeStorage.loadWindowedGeometry() }
         val restoresMaximizedWindowPlacement = DesktopHostOs.current != DesktopHostOs.MACOS
-        val windowedPlacement = if (restoresMaximizedWindowPlacement && (wasMaximizedOnLastExit != false || savedGeometry == null)) {
-            WindowPlacement.Maximized
-        } else {
-            WindowPlacement.Floating
-        }
-        val initialPlacement = if (wasFullscreenOnLastExit && DesktopHostOs.current != DesktopHostOs.WINDOWS) {
-            WindowPlacement.Fullscreen
-        } else {
-            windowedPlacement
-        }
+        val windowedPlacement = desktopLaunchWindowPlacement(wasMaximizedOnLastExit, DesktopHostOs.current)
         val windowState = rememberWindowState(
             width = savedGeometry?.width?.dp ?: 1280.dp,
             height = savedGeometry?.height?.dp ?: 820.dp,
             position = savedGeometry?.let { WindowPosition.Absolute(x = it.x.dp, y = it.y.dp) }
                 ?: WindowPosition.PlatformDefault,
-            // Windows fullscreen is emulated natively (see DesktopAppFullscreenController)
-            // rather than driven by WindowPlacement, so it's restored separately below.
-            placement = initialPlacement,
+            // Always start windowed; fullscreen is never restored from the last session.
+            placement = windowedPlacement,
         )
         val fullscreenController = remember { DesktopAppFullscreenController(windowedPlacement) }
         val quitApplication = {
@@ -182,9 +175,6 @@ fun main(args: Array<String>) {
                 applyNativeDesktopWindowChrome(window)
                 installLinuxExtendedMouseButtons()
                 installWindowsTouchScroll()
-                // Windows fullscreen is emulated natively and isn't reflected by
-                // WindowPlacement, so it must be re-applied once the window peer exists.
-                fullscreenController.applyRestoredFullscreenState(window, windowState, wasFullscreenOnLastExit)
             }
             DisposableEffect(
                 window,
@@ -231,16 +221,6 @@ fun main(args: Array<String>) {
                 }
             }
             LaunchedEffect(windowState) {
-                // Covers OS-driven placement changes too (e.g. the native macOS
-                // green-button fullscreen toggle), not just our own shortcuts.
-                if (DesktopHostOs.current != DesktopHostOs.WINDOWS) {
-                    snapshotFlow { windowState.placement }
-                        .collect { placement ->
-                            DesktopWindowModeStorage.saveWasFullscreen(placement == WindowPlacement.Fullscreen)
-                        }
-                }
-            }
-            LaunchedEffect(windowState) {
                 // Only persist geometry while windowed: fullscreen/native-Windows-fullscreen
                 // coordinates aren't a meaningful "windowed position" to restore later.
                 snapshotFlow {
@@ -268,9 +248,6 @@ fun main(args: Array<String>) {
                     handler = { targetWindow ->
                         if (targetWindow == null || targetWindow === window) {
                             fullscreenController.toggle(window, windowState)
-                            DesktopWindowModeStorage.saveWasFullscreen(
-                                fullscreenController.isFullscreen(window, windowState),
-                            )
                         }
                     },
                     isFullscreen = { targetWindow ->

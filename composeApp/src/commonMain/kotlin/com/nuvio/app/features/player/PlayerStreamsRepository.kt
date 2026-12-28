@@ -12,6 +12,7 @@ import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.plugins.PluginsUiState
 import com.nuvio.app.features.servers.ServerStreams
+import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.DeferredStreamBadges
 import com.nuvio.app.features.streams.InstalledStreamAddonTarget
@@ -181,6 +182,27 @@ object PlayerStreamsRepository {
                 )
             }
         }
+    }
+
+    /** Streams already loaded by the sources panel for this exact title and episode; empty otherwise. */
+    fun streamsFor(type: String, videoId: String, season: Int?, episode: Int?): List<StreamItem> {
+        val key = sourceRequestKey ?: return emptyList()
+        val prefix = "$type::$videoId::$season::$episode::"
+        if (!key.startsWith(prefix)) return emptyList()
+        return _sourceState.value.groups.flatMap { it.streams }
+    }
+
+    /** True when the episode-streams panel state currently belongs to this exact episode. */
+    fun episodeStreamsRequestMatches(type: String, videoId: String, season: Int?, episode: Int?): Boolean {
+        val key = episodeStreamsRequestKey ?: return false
+        val prefix = "$type::$videoId::$season::$episode::"
+        return key.startsWith(prefix)
+    }
+
+    /** Streams already loaded by the episode-streams panel for this exact episode; empty otherwise. */
+    fun episodeStreamsFor(type: String, videoId: String, season: Int?, episode: Int?): List<StreamItem> {
+        if (!episodeStreamsRequestMatches(type, videoId, season, episode)) return emptyList()
+        return _episodeStreamsState.value.groups.flatMap { it.streams }
     }
 
     fun selectSourceFilter(addonId: String?) {
