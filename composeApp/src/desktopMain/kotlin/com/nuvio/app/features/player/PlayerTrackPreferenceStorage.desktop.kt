@@ -18,6 +18,8 @@ internal actual object PlayerTrackPreferenceStorage {
     private const val audioTrackIdKey = "audio_track_id"
     private const val subtitleDelayMsKey = "subtitle_delay_ms"
     private const val audioDelayMsKey = "audio_delay_ms"
+    private const val preferredDubAddonsKey = "preferred_dub_addons"
+    private const val autoDubSourceKey = "auto_dub_source"
     private val store = DesktopStorage.store("nuvio_player_track_preferences")
 
     actual fun load(contentId: String): PersistedPlayerTrackPreference? {
@@ -93,6 +95,33 @@ internal actual object PlayerTrackPreferenceStorage {
             scopedKey(audioDelayMsKey, id),
             delayMs.coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS),
         )
+    }
+
+    actual fun loadPreferredDubAddons(): List<String> =
+        store.getString(scopedKey(preferredDubAddonsKey, ""))
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toList()
+            .orEmpty()
+
+    actual fun savePreferredDubAddons(entries: List<String>) {
+        val key = scopedKey(preferredDubAddonsKey, "")
+        if (entries.isEmpty()) {
+            store.remove(key)
+        } else {
+            store.putString(key, entries.joinToString("\n"))
+        }
+    }
+
+    actual fun loadAutoDubSource(key: String): PersistedAutoDubSource? {
+        val id = key.normalizedStorageId() ?: return null
+        return decodePersistedAutoDubSource(store.getString(scopedKey(autoDubSourceKey, id)))
+    }
+
+    actual fun saveAutoDubSource(key: String, source: PersistedAutoDubSource?) {
+        val id = key.normalizedStorageId() ?: return
+        putOptionalString(autoDubSourceKey, id, source?.encode())
     }
 
     private fun loadString(field: String, contentId: String): String? =

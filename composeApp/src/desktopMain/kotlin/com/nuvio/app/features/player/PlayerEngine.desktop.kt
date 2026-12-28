@@ -225,7 +225,7 @@ private fun NativePlayerSurface(
         )
     }
 
-    DisposableEffect(controller, sourceAvailable, sourceUrl, sourceAudioUrl, playbackHeaders, clearKeys) {
+    DisposableEffect(controller, sourceAvailable, sourceUrl, playbackHeaders, clearKeys) {
         onDispose { controller.dispose() }
     }
 
@@ -246,7 +246,6 @@ private fun NativePlayerSurface(
         controller,
         sourceAvailable,
         sourceUrl,
-        sourceAudioUrl,
         playbackHeaders,
         clearKeys,
         decoderPriority,
@@ -278,6 +277,19 @@ private fun NativePlayerSurface(
             latestOnInitialPositionHandled.value(key, initialPositionMs > 0L || initialProgressFraction != null)
         }
         onControllerReady(readyController)
+    }
+
+    // A verified dub found in the background is attached live to the running mpv instance: the
+    // picture keeps playing with no reload, seek, or flash when the dub is applied.
+    val attachedAudioUrl = remember(controller, sourceUrl) { mutableStateOf(sourceAudioUrl) }
+    LaunchedEffect(controller, sourceAvailable, hostFirstFullSizePaintComplete.value, sourceAudioUrl) {
+        val activeController = controller ?: return@LaunchedEffect
+        if (!sourceAvailable || !hostFirstFullSizePaintComplete.value) return@LaunchedEffect
+        if (attachedAudioUrl.value == sourceAudioUrl) return@LaunchedEffect
+        attachedAudioUrl.value = sourceAudioUrl
+        // mpv's audio-add waits for the file to open; keep it off the UI thread so the controls
+        // stay responsive while a slow audio source loads.
+        withContext(Dispatchers.IO) { activeController.setExternalAudioUrl(sourceAudioUrl) }
     }
 
     LaunchedEffect(controller, sourceAvailable, playWhenReady) {

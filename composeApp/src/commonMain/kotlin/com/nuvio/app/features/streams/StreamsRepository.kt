@@ -51,6 +51,15 @@ object StreamsRepository {
         }
     }
 
+    /** Streams already loaded for this exact title and episode; empty when the list is for something else. */
+    fun streamsFor(type: String, videoId: String, season: Int?, episode: Int?): List<StreamItem> {
+        val state = _uiState.value
+        val token = state.requestToken ?: return emptyList()
+        val prefix = "$type::$videoId::$season::$episode::"
+        if (!token.startsWith(prefix)) return emptyList()
+        return state.groups.flatMap { it.streams }
+    }
+
     fun requestToken(
         type: String,
         videoId: String,

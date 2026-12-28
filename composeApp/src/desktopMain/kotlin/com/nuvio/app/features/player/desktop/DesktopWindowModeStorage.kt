@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player.desktop
 
+import androidx.compose.ui.window.WindowPlacement
 import com.nuvio.app.core.storage.DesktopStorage
 
 /**
@@ -24,6 +25,18 @@ internal data class DesktopWindowGeometry(
     companion object {
         const val MinUsableSize = 200f
     }
+}
+
+/**
+ * Placement for a fresh launch. The window always starts windowed unless the previous session
+ * was explicitly closed maximized; fullscreen is never restored on startup.
+ */
+internal fun desktopLaunchWindowPlacement(
+    wasMaximizedOnLastExit: Boolean?,
+    hostOs: DesktopHostOs,
+): WindowPlacement {
+    if (hostOs == DesktopHostOs.MACOS) return WindowPlacement.Floating
+    return if (wasMaximizedOnLastExit == true) WindowPlacement.Maximized else WindowPlacement.Floating
 }
 
 internal object DesktopWindowModeStorage {

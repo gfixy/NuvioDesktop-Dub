@@ -241,13 +241,42 @@ private fun PlayerScreenRuntime.applyPendingAudioSourceTrack() {
     val controller = playerController ?: return
     if (audioTracks.isEmpty()) return
     // The picked audio source is an external audio file; wait until mpv has loaded its tracks.
-    val track = audioTracks.lastOrNull { it.isExternal } ?: return
+    val externalTracks = audioTracks.filter { it.isExternal }
+    if (externalTracks.isEmpty()) return
+    // A dub file may hold several audio tracks; pick the wanted language, never just the last.
+    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+        ?: normalizeLanguageCode(activeAudioSourceLanguageCode())
+    val matchedTrack = targetLanguage?.let { language ->
+        pickEmbeddedDubTrack(externalTracks, language)
+            ?: pickBestAudioTrack(externalTracks.filter { audioTrackMatchesLanguage(it, language) })
+    }
+    // A track that clearly names another language is never a fit when the target is known.
+    val acceptableTracks = if (targetLanguage != null) {
+        externalTracks.filterNot { audioTrackTargetLanguageMismatch(it, targetLanguage) }
+    } else {
+        externalTracks
+    }
+    val track = matchedTrack
+        ?: pickBestAudioTrack(acceptableTracks)
+        ?: pickBestAudioTrack(externalTracks)
+        ?: return
+    if (targetLanguage != null && audioTrackTargetLanguageMismatch(track, targetLanguage)) {
+        // The opened dub file is in another language (an English track in a "Turkish" source,
+        // for example): drop it and keep looking for a real dub of the wanted language.
+        val autoStream = activeAudioSourceStream
+        val autoApplied = autoDubActiveStreamKey != null && autoStream != null &&
+            (autoStream.playerSourceIdentityKey() ?: autoStream.streamLabel) == autoDubActiveStreamKey
+        if (autoApplied) {
+            rejectAutoDubAudioSource(autoStream!!)
+            return
+        }
+    }
     audioSourceAutoSelectPending = false
     isUserExplicitAudioSelection = true
     preferredAudioSelectionApplied = true
     selectedAudioIndex = track.index
     controller.selectAudioTrack(track.index)
-    startAudioSourceAutoSyncIfNeeded()
+    startAudioSourceAutoSyncIfNeeded(externalTrackLanguage = track.language)
 }
 
 private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTracks(

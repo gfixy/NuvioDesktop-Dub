@@ -219,8 +219,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         releaseInFlight = playerReleaseSurfaceRetention.inFlight,
         desktop = isDesktop,
     )
-    val openingOverlayWanted = playerSettingsUiState.showLoadingOverlay &&
-        !initialLoadCompleted &&
+    val openingOverlayWanted = (playerSettingsUiState.showLoadingOverlay || autoDubPreparing) &&
+        (!initialLoadCompleted || autoDubPreparing) &&
         errorMessage == null
     val episodeText = if (seasonNumber != null && episodeNumber != null && !episodeTitle.isNullOrBlank()) {
         stringResource(
@@ -336,6 +336,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val audioDubLanguageForControls = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
         ?: normalizeLanguageCode(playerSettingsUiState.subtitleTranslationLanguage)
         ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    val audioDubLanguageLabelForControls = languageLabelForCode(audioDubLanguageForControls)
+    val audioDubSearchingLabel = stringResource(Res.string.player_audio_dub_searching)
+    val audioDubRejectLabel = stringResource(Res.string.player_audio_dub_not_language)
     val audioDelayRangeHint = stringResource(
         Res.string.player_audio_delay_range_hint,
         formatAudioRangeSeconds(AUDIO_DELAY_MIN_MS),
@@ -492,15 +495,20 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             ),
             dubSearchLabel = stringResource(
                 Res.string.player_audio_search_dub,
-                languageLabelForCode(audioDubLanguageForControls),
+                audioDubLanguageLabelForControls,
             ),
             dubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
+            dubSearching = autoDubSearching,
+            dubSearchingLabel = audioDubSearchingLabel,
+            dubRejectLabel = audioDubRejectLabel,
+            canRejectDub = activeSourceAudioUrl != null && activeAudioSourceStream != null,
             dubAutoSyncLabel = stringResource(Res.string.player_audio_dub_auto_sync),
             dubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
             externalLanguage = activeAudioSourceLanguage.orEmpty(),
             externalLabel = audioExternalLabel,
             languageLocale = Locale.current.toLanguageTag(),
             sourceUntitledLabel = audioSourceUntitledLabel,
+            sourceUnknownLanguageLabel = stringResource(Res.string.player_audio_source_unknown_language),
             roleCommentaryLabel = stringResource(Res.string.player_audio_role_commentary),
             roleAudioDescriptionLabel = stringResource(Res.string.player_audio_role_audio_description),
         ),
@@ -796,7 +804,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 externalSubtitles = surfaceSource?.externalSubtitles.orEmpty(),
                 streamType = surfaceSource?.streamType,
                 modifier = videoModifier,
-                playWhenReady = shouldPlay && sourceAvailable,
+                playWhenReady = shouldPlay && sourceAvailable && !autoDubPreparing,
                 initialPositionMs = surfaceSource?.initialPositionMs,
                 initialProgressFraction = surfaceSource?.initialProgressFraction,
                 initialPositionRequestKey = surfaceSource?.initialPositionRequestKey,
@@ -834,6 +842,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     }
                 },
                 onError = { message ->
+                    if (message != null && tryAutoDubFallbackAfterAudioFailure()) {
+                        return@PlatformPlayerSurface
+                    }
                     if (message != null && tryRefreshExpiredLinkAfterError(message)) {
                         return@PlatformPlayerSurface
                     }
@@ -1292,7 +1303,7 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
                 null
             }
             if (requested >= 0 && stream == null) return true
-            selectPlayerAudioSource(stream)
+            selectPlayerAudioSource(stream, userInitiated = true)
             playerControlsCloseModalsToken += 1
         }
         "selectEpisode" -> {
@@ -1458,6 +1469,7 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
         "audioKeepBetweenSessionsToggle" ->
             setKeepAudioAmplification(!playerSettingsUiState.persistAudioAmplification)
         "audioDubSearchToggle" -> toggleAutoDubFromControls()
+        "audioDubReject" -> rejectActiveAutoDubAudioSource()
         "audioDubAutoSyncToggle" -> {
             val enabled = !playerSettingsUiState.audioSourceAutoSyncEnabled
             PlayerSettingsRepository.setAudioSourceAutoSyncEnabled(enabled)
@@ -1937,10 +1949,19 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
         group.streams.map { stream -> group.addonId to stream }
     }.mapIndexed { index, (filterId, stream) ->
         val isActiveAudioSource = isActiveAudioSourceStream(stream)
-        val detectedAudioLanguage = stream.detectedAudioLanguageCode()
+        // Only real audio sources stay in the audio panel: the loaded audio source and streams
+        // that open directly as audio. Ordinary video streams are not audio sources.
+        val canBeAudioSource = isActiveAudioSource || stream.playableDirectUrl != null
+        val detectedAudioLanguage = if (canBeAudioSource) stream.detectedAudioLanguageCode() else null
         val detectedLanguageCode = normalizeLanguageCode(detectedAudioLanguage)
-        val audioLanguageCode = detectedLanguageCode
-            ?: if (isActiveAudioSource) activeAudioLanguageCode else null
+        // For the playing audio source the real track language wins over the text guess.
+        val audioLanguageCode = if (isActiveAudioSource) {
+            activeAudioLanguageCode ?: detectedLanguageCode
+        } else if (canBeAudioSource) {
+            detectedLanguageCode
+        } else {
+            null
+        }
         val audioLanguageLabel = audioLanguageCode?.let { languageLabelForCode(it) }.orEmpty()
         val streamAudioLabel = if (audioLanguageCode != null) {
             val baseLabel = if (detectedLanguageCode == null || stream.audioTextHasDubMarker()) {
@@ -1975,7 +1996,7 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
             isCurrent = isCurrentPlayerControlStream(stream),
             isEnabled = stream.isSelectableForPlayback(canResolveDebrid),
             isAudioSource = isActiveAudioSource,
-            canBeAudioSource = stream.canBePlayerAudioSource(),
+            canBeAudioSource = canBeAudioSource,
             badges = stream.badges.map {
                 PlayerControlSourceBadgeItem(
                     name = it.name,
@@ -2452,6 +2473,9 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
     val dubLanguageForControls = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
         ?: normalizeLanguageCode(playerSettingsUiState.subtitleTranslationLanguage)
         ?: DEFAULT_SUBTITLE_TRANSLATION_LANGUAGE
+    val dubLanguageLabelForControls = languageLabelForCode(dubLanguageForControls)
+    val dubSearchingLabelForControls = stringResource(Res.string.player_audio_dub_searching)
+    val dubRejectLabelForControls = stringResource(Res.string.player_audio_dub_not_language)
     PlayerChaptersPanel(
         visible = showChaptersPanel && chapters.isNotEmpty(),
         chapters = chapters,
@@ -2507,21 +2531,14 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         nightMode = playerSettingsUiState.nightMode,
         onNightModeChanged = { mode -> setNightMode(mode) },
         showDubControls = !playerSettingsUiState.externalPlayerEnabled,
-        dubLanguageLabel = languageLabelForCode(dubLanguageForControls),
+        dubLanguageLabel = dubLanguageLabelForControls,
         dubSearchEnabled = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != null,
-        onDubSearchChanged = { enabled ->
-            if (enabled) {
-                PlayerSettingsRepository.setAutoDubLanguage(dubLanguageForControls)
-                playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = dubLanguageForControls)
-                autoDubAttemptedKey = null
-                startAutoDubIfNeeded()
-            } else {
-                autoDubJob?.cancel()
-                autoDubJob = null
-                PlayerSettingsRepository.setAutoDubLanguage(null)
-                playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = null)
-            }
-        },
+        onDubSearchChanged = { enabled -> setAutoDubEnabledFromControls(enabled) },
+        dubSearching = autoDubSearching,
+        dubSearchingLabel = dubSearchingLabelForControls,
+        canRejectDub = false,
+        dubRejectLabel = dubRejectLabelForControls,
+        onDubReject = { rejectActiveAutoDubAudioSource() },
         dubAutoSyncEnabled = playerSettingsUiState.audioSourceAutoSyncEnabled,
         onDubAutoSyncChanged = { enabled ->
             PlayerSettingsRepository.setAudioSourceAutoSyncEnabled(enabled)

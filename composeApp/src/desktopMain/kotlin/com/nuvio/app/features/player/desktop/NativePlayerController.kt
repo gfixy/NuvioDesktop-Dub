@@ -1291,6 +1291,11 @@ internal class NativePlayerController(
         NativePlayerBridge.selectAudioTrack(current, trackId)
     }
 
+    override fun setExternalAudioUrl(url: String?) {
+        val current = handle.takeIf { it != 0L } ?: return
+        NativePlayerBridge.setExternalAudioUrl(current, url?.takeIf { it.isNotBlank() })
+    }
+
     override fun selectSubtitleTrack(index: Int) {
         activeExternalSubtitleUrl = null
         activeEmbeddedSubtitleKey = null
@@ -2354,6 +2359,14 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         append(',')
         appendJsonField("audioDubSearchEnabled", audio.dubSearchEnabled)
         append(',')
+        appendJsonField("audioDubSearching", audio.dubSearching)
+        append(',')
+        appendJsonField("audioDubSearchingLabel", audio.dubSearchingLabel)
+        append(',')
+        appendJsonField("audioDubRejectLabel", audio.dubRejectLabel)
+        append(',')
+        appendJsonField("canRejectDub", audio.canRejectDub)
+        append(',')
         appendJsonField("audioDubAutoSyncLabel", audio.dubAutoSyncLabel)
         append(',')
         appendJsonField("audioDubAutoSyncEnabled", audio.dubAutoSyncEnabled)
@@ -2365,6 +2378,8 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         appendJsonField("audioExternalLabel", audio.externalLabel)
         append(',')
         appendJsonField("audioSourceUntitledLabel", audio.sourceUntitledLabel)
+        append(',')
+        appendJsonField("audioSourceUnknownLanguageLabel", audio.sourceUnknownLanguageLabel)
         append(',')
         appendJsonField("audioRoleCommentaryLabel", audio.roleCommentaryLabel)
         append(',')

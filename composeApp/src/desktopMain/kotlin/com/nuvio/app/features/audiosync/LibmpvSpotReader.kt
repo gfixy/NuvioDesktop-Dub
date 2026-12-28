@@ -165,6 +165,7 @@ internal object LibmpvSpotReader : AudioSyncSpotReader {
                         if (property(library, handle, "seekable") == "no") return Spot(0, "stream cannot seek")
                         val size = property(library, handle, "file-size")?.toLongOrNull() ?: 0L
                         val durationMs = property(library, handle, "duration")?.toDoubleOrNull()?.times(1_000.0) ?: 0.0
+                        if (durationMs > 0.0) sink.onFileDuration(durationMs.toLong())
                         lengthMs = lengthFor(if (size > 0 && durationMs > 0.0) size / durationMs else 0.0)
                         if (lengthMs <= 0L) return Spot(0, null)
                     }

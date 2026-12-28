@@ -1287,6 +1287,29 @@ public:
         mpvApi().setProperty(mpv, "sid", MPV_FORMAT_INT64, &id);
     }
 
+    void setExternalAudioUrl(const std::string &url) {
+        removeExternalAudioTracks();
+        if (url.empty()) return;
+        // Attach the verified dub without reloading the video; "select" makes mpv use it at once.
+        command({"audio-add", url, "select"});
+    }
+
+    void removeExternalAudioTracks() {
+        long long count = int64Property("track-list/count", 0);
+        if (count <= 0) return;
+        for (long long index = count - 1; index >= 0; index--) {
+            std::string prefix = "track-list/" + std::to_string(index);
+            std::string type = stringProperty((prefix + "/type").c_str(), "");
+            bool external = flagProperty((prefix + "/external").c_str(), false);
+            if (type == "audio" && external) {
+                long long trackId = int64Property((prefix + "/id").c_str(), -1);
+                if (trackId >= 0) {
+                    command({"audio-remove", std::to_string(trackId)});
+                }
+            }
+        }
+    }
+
     void addSubtitleUrl(const std::string &url) {
         if (url.empty()) return;
         command({"sub-add", url, "select"});
@@ -3273,6 +3296,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_selectAudioTrack(JNIEnv *, jobject, jlong handle, jint trackId) {
     auto player = playerFromHandle(handle);
     if (player) player->selectAudioTrackId(trackId);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setExternalAudioUrl(JNIEnv *env, jobject, jlong handle, jstring url) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setExternalAudioUrl(jstringToUtf8(env, url));
 }
 
 extern "C" JNIEXPORT void JNICALL

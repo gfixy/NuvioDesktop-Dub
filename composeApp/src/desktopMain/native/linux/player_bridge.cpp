@@ -2370,6 +2370,28 @@ JNIEXPORT void JNICALL NP(selectAudioTrack)(JNIEnv *, jobject, jlong handle, jin
     else mpv_set_property(p->mpv, "aid", MPV_FORMAT_INT64, &id);
 }
 
+JNIEXPORT void JNICALL NP(setExternalAudioUrl)(JNIEnv *env, jobject, jlong handle, jstring url) {
+    Player *p = asPlayer(handle);
+    if (!p || !p->mpv) return;
+    int64_t count = mpvGetInt(p->mpv, "track-list/count");
+    for (int64_t index = count - 1; index >= 0; index--) {
+        std::string prefix = "track-list/" + std::to_string(index);
+        if (mpvGetStr(p->mpv, prefix + "/type") == "audio" &&
+            mpvGetFlag(p->mpv, (prefix + "/external").c_str())) {
+            int64_t trackId = mpvGetInt(p->mpv, (prefix + "/id").c_str());
+            if (trackId >= 0) {
+                std::string id = std::to_string(trackId);
+                const char *removeCmd[] = {"audio-remove", id.c_str(), nullptr};
+                mpv_command(p->mpv, removeCmd);
+            }
+        }
+    }
+    std::string audio = jstringToUtf8(env, url);
+    if (audio.empty()) return;
+    const char *addCmd[] = {"audio-add", audio.c_str(), "select", nullptr};
+    mpv_command(p->mpv, addCmd);
+}
+
 JNIEXPORT void JNICALL NP(setAudioLanguages)(JNIEnv *env, jobject, jlong handle, jstring languages) {
     Player *p = asPlayer(handle);
     if (!p) return;
