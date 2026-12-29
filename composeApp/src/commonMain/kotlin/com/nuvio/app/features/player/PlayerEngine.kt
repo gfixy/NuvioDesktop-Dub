@@ -25,6 +25,8 @@ interface PlayerEngineController {
     fun getSubtitleTracks(): List<SubtitleTrack>
     fun applyAudioLanguagePreferences(languages: List<String>)
     fun selectAudioTrack(index: Int)
+    /** Attaches or removes an external audio file without restarting the playing video (desktop). */
+    fun setExternalAudioUrl(url: String?) {}
     fun selectSubtitleTrack(index: Int)
     fun setSubtitleUri(url: String)
     /** Stable video identity (not the signed stream URL) used to reuse saved subtitle translations. */

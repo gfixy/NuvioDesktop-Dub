@@ -42,11 +42,11 @@ class DesktopDubLanguageVerifierTest {
             }
         }
         val (longClipMs, longPositions) = dubLanguageClipPositions(45 * 60_000L)
-        assertEquals(25_000L, longClipMs)
+        assertEquals(12_000L, longClipMs)
         assertTrue(longPositions.first() < 10 * 60_000L)
         assertTrue(longPositions.last() > 35 * 60_000L)
 
-        val (shortClipMs, _) = dubLanguageClipPositions(50_000L)
-        assertEquals(20_000L, shortClipMs)
+        val (shortClipMs, _) = dubLanguageClipPositions(30_000L)
+        assertEquals(8_000L, shortClipMs)
     }
 }

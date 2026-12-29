@@ -39,7 +39,7 @@ internal object DesktopAudioSourceSyncAnalyzer : AudioSourceSyncAnalyzer {
     private const val MIN_DURATION_MS = 90_000L
     private const val MIN_OFFSET_MS = 60L
 
-    override suspend fun analyzeDelayMs(
+    override suspend fun analyzeAlignment(
         referenceUrl: String,
         referenceHeaders: Map<String, String>,
         targetUrl: String,
@@ -47,39 +47,54 @@ internal object DesktopAudioSourceSyncAnalyzer : AudioSourceSyncAnalyzer {
         durationMs: Long,
         referenceLanguage: String?,
         targetLanguage: String?,
-    ): Int? = withContext(Dispatchers.IO) {
-        if (durationMs < MIN_DURATION_MS) return@withContext null
+        timeoutMs: Long,
+    ): AudioSourceSyncOutcome = withContext(Dispatchers.IO) {
+        if (durationMs < MIN_DURATION_MS) return@withContext AudioSourceSyncOutcome.Unreliable
         val referenceStarts = autoSyncReferenceSpotStarts(durationMs)
-        if (referenceStarts.size < 2) return@withContext null
+        if (referenceStarts.size < 2) return@withContext AudioSourceSyncOutcome.Unreliable
+        val deadlineNanos = if (timeoutMs > 0L) {
+            System.nanoTime() + timeoutMs * 1_000_000L
+        } else {
+            Long.MAX_VALUE
+        }
 
         val pointLags = ArrayList<Int?>(referenceStarts.size)
         for (referenceStart in referenceStarts) {
+            if (System.nanoTime() >= deadlineNanos) return@withContext AudioSourceSyncOutcome.Unreliable
             val reference = sampleSpot(
                 url = referenceUrl,
                 headers = referenceHeaders,
                 startMs = referenceStart,
                 spotMs = AUTO_SYNC_REFERENCE_SPOT_MS,
                 language = referenceLanguage,
+                deadlineNanos = deadlineNanos,
             )
             if (reference == null) {
                 pointLags.add(null)
                 continue
             }
+            if (System.nanoTime() >= deadlineNanos) return@withContext AudioSourceSyncOutcome.Unreliable
             val target = sampleSpot(
                 url = targetUrl,
                 headers = targetHeaders,
                 startMs = referenceStart - AUTO_SYNC_MAX_LAG_MS,
                 spotMs = AUTO_SYNC_TARGET_SPOT_MS,
                 language = targetLanguage,
+                deadlineNanos = deadlineNanos,
             )
             pointLags.add(
                 target?.let { estimateAutoSyncPointLagFrames(reference, it) },
             )
         }
-        val lagFrames = combineAutoSyncPointLags(pointLags) ?: return@withContext null
+        val lagFrames = combineAutoSyncPointLags(pointLags)
+            ?: return@withContext AudioSourceSyncOutcome.Unreliable
         val delayMs = autoSyncDelayMs(lagFrames)
-        if (abs(delayMs.toLong()) < MIN_OFFSET_MS) return@withContext null
-        delayMs
+        // A small true offset is a valid match too: 0 means the tracks already line up.
+        if (abs(delayMs.toLong()) < MIN_OFFSET_MS) {
+            AudioSourceSyncOutcome.Matched(0)
+        } else {
+            AudioSourceSyncOutcome.Matched(delayMs)
+        }
     }
 
     private fun sampleSpot(
@@ -88,9 +103,11 @@ internal object DesktopAudioSourceSyncAnalyzer : AudioSourceSyncAnalyzer {
         startMs: Long,
         spotMs: Long,
         language: String?,
+        deadlineNanos: Long,
     ): FloatArray? {
         if (startMs < 0L || spotMs <= 0L) return null
-        val collector = EnvelopeCollector()
+        if (System.nanoTime() >= deadlineNanos) return null
+        val collector = EnvelopeCollector(deadlineNanos)
         val request = AudioSyncSpotRequest(
             url = url,
             headers = headers,
@@ -106,13 +123,15 @@ internal object DesktopAudioSourceSyncAnalyzer : AudioSourceSyncAnalyzer {
         return collector.spots.firstOrNull()
     }
 
-    private class EnvelopeCollector : AudioSyncSpotSink {
+    private class EnvelopeCollector(
+        private val deadlineNanos: Long,
+    ) : AudioSyncSpotSink {
         val spots = ArrayList<FloatArray>()
         private var frames = ArrayList<Float>()
         private var sumSquares = 0.0
         private var frameCount = 0
 
-        override fun isCancelled(): Boolean = false
+        override fun isCancelled(): Boolean = System.nanoTime() >= deadlineNanos
 
         override fun onPcm(samples: FloatArray, count: Int, sampleRate: Int, timeUs: Long) {
             // LibmpvSpotReader always decodes mono float PCM at SAMPLE_RATE.

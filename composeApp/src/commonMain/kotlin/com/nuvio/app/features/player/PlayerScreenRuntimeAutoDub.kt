@@ -1,15 +1,23 @@
 package com.nuvio.app.features.player
 
-import com.nuvio.app.core.ui.NuvioToastController
+import co.touchlab.kermit.Logger
+import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.p2p.P2pStreamRequest
+import com.nuvio.app.features.p2p.P2pStreamingEngine
+import com.nuvio.app.features.p2p.P2pStreamingState
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.player_audio_source_auto_selected
-import nuvio.composeapp.generated.resources.player_audio_source_wrong_language
-import org.jetbrains.compose.resources.getString
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+private val autoDubLog = Logger.withTag("NuvioAutoDub")
 
 /**
  * Language names and codes that mark a stream title as audio in that language. Streams carry no
@@ -75,7 +83,52 @@ private val AutoDubSubtitleMarkerTokens: Set<String> = AutoDubSubtitleMarkers.to
 private val AutoDubTurkishDubWords = listOf("dublaj", "dublajlı", "dublajli")
 private val AutoDubTurkishDubTokenSet: Set<String> = AutoDubTurkishDubWords.toSet()
 
+/** Country flag emojis mapped to the language code they stand for. */
+private val AutoDubFlagLanguageCodes: Map<String, String> = mapOf(
+    "TR" to "tr", "US" to "en", "GB" to "en", "AU" to "en", "CA" to "en",
+    "DE" to "de", "FR" to "fr", "ES" to "es", "IT" to "it", "PT" to "pt", "BR" to "pt",
+    "RU" to "ru", "SA" to "ar", "AE" to "ar", "EG" to "ar", "JP" to "ja", "KR" to "ko",
+    "CN" to "zh", "TW" to "zh", "IN" to "hi", "PL" to "pl", "NL" to "nl", "SE" to "sv",
+    "NO" to "no", "DK" to "da", "FI" to "fi", "GR" to "el", "UA" to "uk", "CZ" to "cs",
+    "HU" to "hu", "RO" to "ro", "BG" to "bg", "RS" to "sr", "AZ" to "az", "IR" to "fa",
+    "ID" to "id", "TH" to "th", "VN" to "vi", "IL" to "he",
+)
+
 private val AutoDubWordPattern = Regex("[\\p{L}\\p{M}\\p{N}]+")
+
+private const val RegionalIndicatorHigh = '\uD83C'
+private const val RegionalIndicatorLowFirst = '\uDDE6'
+private const val RegionalIndicatorLowLast = '\uDDFF'
+
+/** Turns flag emojis such as "🇹🇷" into their language keyword so the normal word rules see them. */
+private fun String.expandAutoDubFlags(): String {
+    if (indexOf(RegionalIndicatorHigh) < 0) return this
+    val output = StringBuilder(length + 8)
+    var index = 0
+    while (index < length) {
+        val high = this[index]
+        if (
+            high == RegionalIndicatorHigh &&
+            index + 3 < length &&
+            this[index + 1] in RegionalIndicatorLowFirst..RegionalIndicatorLowLast &&
+            this[index + 2] == RegionalIndicatorHigh &&
+            this[index + 3] in RegionalIndicatorLowFirst..RegionalIndicatorLowLast
+        ) {
+            val first = 'A' + (this[index + 1] - RegionalIndicatorLowFirst)
+            val second = 'A' + (this[index + 3] - RegionalIndicatorLowFirst)
+            val keyword = AutoDubFlagLanguageCodes["$first$second"]
+                ?.let { language -> AutoDubLanguageKeywords[language]?.firstOrNull() }
+            if (keyword != null) {
+                output.append(' ').append(keyword).append(' ')
+                index += 4
+                continue
+            }
+        }
+        output.append(high)
+        index++
+    }
+    return output.toString()
+}
 
 private val AutoDubLanguageKeywordTokens: Set<String> =
     AutoDubLanguageKeywords.values.flatten().toSet()
@@ -86,11 +139,35 @@ private const val AutoDubBackgroundSearchRetryMs = 20_000L
 /** Poll interval of the background dub search. */
 private const val AutoDubSearchPollMs = 500L
 
+/** Most time playback waits at start for the dub; the search keeps running afterwards. */
+private const val AutoDubStartupGateTimeoutMs = 30_000L
+
 /** How long to wait for every add-on to finish before picking from the streams already listed. */
-private const val AutoDubSourceLoadingTimeoutMs = 20_000L
+private const val AutoDubSourceLoadingTimeoutMs = 8_000L
 
 /** How long the best candidate must stay the best before its audio is loaded. */
-private const val AutoDubCandidateSettleRounds = 5
+private const val AutoDubCandidateSettleRounds = 2
+
+/** Most audio candidates auto dub listens to for one film or episode. */
+internal const val AutoDubMaxCandidateAttempts = 50
+
+/** Whole preparation budget for one title or episode, including language and sync checks. */
+internal const val AutoDubPreparationTimeoutMs = 300_000L
+
+/** Most time spent on the language check of one candidate; sync needs the rest. */
+private const val AutoDubLanguageCheckMaxMs = 45_000L
+
+/** How long to wait for embedded tracks and the film duration before judging candidates. */
+private const val AutoDubMediaReadyMaxWaitMs = 6_000L
+
+/** Shortest film duration the sync analyzer can compare; the same as the desktop analyzer. */
+private const val AutoDubSyncMinDurationMs = 90_000L
+
+/** Time limit for listening to one candidate in the background. */
+internal const val AutoDubCandidateTimeoutMs = 30_000L
+
+/** Extra wait for the coroutine timeout around the desktop language verifier. */
+private const val AutoDubCandidateTimeoutGraceMs = 5_000L
 
 /** How many recent "language|addon" dub addons are remembered. */
 internal const val AutoDubPreferredAddonLimit = 24
@@ -98,7 +175,7 @@ internal const val AutoDubPreferredAddonLimit = 24
 private enum class AutoDubWordRole { Audio, Subtitle, None }
 
 private fun String.autoDubTokens(): List<String> =
-    AutoDubWordPattern.findAll(lowercase()).map { it.value }.toList()
+    AutoDubWordPattern.findAll(expandAutoDubFlags().lowercase()).map { it.value }.toList()
 
 private fun isAutoDubLanguageToken(token: String): Boolean =
     token in AutoDubLanguageKeywordTokens
@@ -190,10 +267,12 @@ internal fun audioTrackTargetLanguageMismatch(track: AudioTrack, targetLanguage:
     val text = listOfNotNull(track.label, track.id).joinToString(" ").lowercase()
     if (text.isBlank()) return false
     val tokens = text.autoDubTokens()
-    if (autoDubLanguageKeywords(target).any { text.containsWholeWord(it) }) return false
+    if (autoDubLanguageKeywords(target).any { keyword -> tokens.any { it == keyword } || text.containsWholeWord(keyword) }) {
+        return false
+    }
     if (target == "tr" && tokens.any { it in AutoDubTurkishDubTokenSet } && !text.hasOtherLanguageThan("tr")) return false
     return AutoDubLanguageKeywords.any { (code, words) ->
-        code != target && words.any { text.containsWholeWord(it) }
+        code != target && words.any { word -> tokens.any { it == word } || text.containsWholeWord(word) }
     }
 }
 
@@ -204,8 +283,7 @@ private fun autoDubTextMatchesLanguage(text: String, targetLanguage: String): Bo
     if (targetKeywords.isEmpty()) return false
     val tokens = text.autoDubTokens()
     val targetNamed = tokens.any { it in targetKeywords }
-    val targetDubWord = languageCode == "tr" && tokens.any { it in AutoDubTurkishDubTokenSet }
-    if (!targetNamed && !targetDubWord) return false
+    if (!targetNamed) return false
 
     val audioCodes = tokens.autoDubAudioLanguageCodes()
     if (audioCodes.any { it != languageCode }) {
@@ -213,7 +291,6 @@ private fun autoDubTextMatchesLanguage(text: String, targetLanguage: String): Bo
         // the target only wins when it is also named as an audio language.
         return languageCode in audioCodes
     }
-    if (targetDubWord && !targetNamed) return true
     // A language named next to a subtitle word only is a subtitle language, not audio.
     val targetRoles = tokens.withIndex()
         .filter { it.value in targetKeywords }
@@ -222,8 +299,12 @@ private fun autoDubTextMatchesLanguage(text: String, targetLanguage: String): Bo
     return true
 }
 
+// Provider and add-on names describe the provider, not the audio of one stream: they must not
+// make every stream of that provider look Turkish or another language.
 private fun StreamItem.autoDubTextLowercase(): String =
-    listOfNotNull(name, title, description, behaviorHints.filename).joinToString(" ").lowercase()
+    listOfNotNull(name, title, description, behaviorHints.filename)
+        .joinToString(" ")
+        .lowercase()
 
 /**
  * How well [this] stream can be the dub audio source in [targetLanguage]; 0 when it cannot.
@@ -231,15 +312,25 @@ private fun StreamItem.autoDubTextLowercase(): String =
  * than one that only names the language.
  */
 internal fun StreamItem.autoDubScore(targetLanguage: String): Int {
-    if (!canBePlayerAudioSource()) return 0
+    // Direct playable URLs are preferred; torrent/P2P streams can also be checked by starting
+    // a temporary local stream, but only when the main video is not already using the P2P engine.
+    if (!canBeAutoDubCandidateSource()) return 0
     val text = autoDubTextLowercase()
     if (text.isBlank()) return 0
     if (autoDubLanguageKeywords(targetLanguage).isEmpty()) return 0
-    if (!autoDubTextMatchesLanguage(text, targetLanguage)) return 0
+    val explicitMatch = autoDubTextMatchesLanguage(text, targetLanguage)
     val tokens = text.autoDubTokens()
     val hasDubWord = tokens.indices.any { tokens.isAutoDubDubTokenAt(it) }
     val hasSubtitleWord = tokens.any(::isAutoDubSubtitleToken)
     if (hasSubtitleWord && !hasDubWord) return 0
+    // "Dublaj" alone does not prove Turkish; it is still tried after explicitly named sources and
+    // accepted only when the audio itself is verified as the wanted language.
+    val bareTurkishDub = !explicitMatch && targetLanguage == "tr" && hasDubWord &&
+        tokens.any { it in AutoDubTurkishDubTokenSet } &&
+        tokens.autoDubAudioLanguageCodes().none { it != "tr" } &&
+        !text.hasOtherLanguageThan("tr")
+    if (!explicitMatch && !bareTurkishDub) return 0
+    if (bareTurkishDub) return 6
     return if (hasDubWord) 15 else 10
 }
 
@@ -262,14 +353,15 @@ internal fun StreamItem.detectedAudioLanguageCode(): String? {
                 .map { autoDubWordRole(tokens, it.index) }
             if (roles.any { it != AutoDubWordRole.Subtitle }) return code
         }
-    if (tokens.any { it in AutoDubTurkishDubTokenSet } && !text.hasOtherLanguageThan("tr")) return "tr"
     return null
 }
 
-private fun String.hasOtherLanguageThan(trCode: String): Boolean =
-    AutoDubLanguageKeywords.any { (code, words) ->
-        code != trCode && words.any { containsWholeWord(it) }
+private fun String.hasOtherLanguageThan(trCode: String): Boolean {
+    val tokens = autoDubTokens()
+    return AutoDubLanguageKeywords.any { (code, words) ->
+        code != trCode && words.any { word -> tokens.any { it == word } || containsWholeWord(word) }
     }
+}
 
 /** True when the stream text marks its audio as a dub. */
 internal fun StreamItem.audioTextHasDubMarker(): Boolean {
@@ -322,8 +414,10 @@ internal fun PlayerScreenRuntime.activeAudioSourceLanguageCode(): String? {
         .firstOrNull { it.isExternal }
         ?.language
         ?.let(::usableLanguage)
-    // The wanted dub language is a wish, not evidence: never label an unknown file with it.
-    return selectedExternalLanguage ?: activeSourceLanguage ?: anyExternalLanguage
+    // A language verified from the audio itself by auto dub is stronger evidence than a file or
+    // track tag; an unknown file is still never labeled with the wanted language.
+    val verifiedAutoDubLanguage = autoDubVerifiedLanguageCode?.let(::usableLanguage)
+    return verifiedAutoDubLanguage ?: selectedExternalLanguage ?: activeSourceLanguage ?: anyExternalLanguage
 }
 
 /** Addon names that supplied a dub in [languageCode], the most recent first. */
@@ -392,6 +486,9 @@ internal fun PlayerScreenRuntime.setAutoDubEnabledFromControls(enabled: Boolean)
         autoDubJob = null
         autoDubJobKey = null
         autoDubSearching = false
+        autoDubPreparing = false
+        autoDubPreparedAttemptKey = null
+        autoDubManualOverrideAttemptKey = null
         PlayerSettingsRepository.setAutoDubLanguage(null)
         playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = null)
         return
@@ -402,7 +499,9 @@ internal fun PlayerScreenRuntime.setAutoDubEnabledFromControls(enabled: Boolean)
     PlayerSettingsRepository.setAutoDubLanguage(language)
     playerSettingsUiState = playerSettingsUiState.copy(autoDubLanguage = language)
     ensureAutoDubLanguageModel()
-    startAutoDubIfNeeded()
+    autoDubManualOverrideAttemptKey = null
+    autoDubPreparedAttemptKey = null
+    startAutoDubIfNeeded(gatePlayback = false)
 }
 
 /**
@@ -419,8 +518,8 @@ internal fun pickEmbeddedDubTrack(
     fun matchesLanguage(track: AudioTrack): Boolean {
         if (audioTrackMatchesLanguage(track, targetLanguage)) return true
         val text = listOfNotNull(track.label, track.id).joinToString(" ").lowercase()
-        if (keywords.any { text.containsWholeWord(it) }) return true
         val tokens = text.autoDubTokens()
+        if (keywords.any { keyword -> text.containsWholeWord(keyword) || tokens.any { it == keyword } }) return true
         return normalizeLanguageCode(targetLanguage) == "tr" &&
             tokens.any { it in AutoDubTurkishDubTokenSet } &&
             !text.hasOtherLanguageThan("tr")
@@ -505,6 +604,49 @@ internal fun compareAutoDubCandidates(a: AutoDubCandidate, b: AutoDubCandidate):
 internal fun AutoDubCandidate.isMeaningfullyBetterThan(applied: AutoDubCandidate?): Boolean =
     applied == null || compareAutoDubCandidates(this, applied) < 0
 
+private fun StreamItem.autoDubRankText(): String =
+    listOfNotNull(name, title, description, behaviorHints.filename)
+        .joinToString(" ")
+
+private fun StreamItem.toAutoDubCandidate(
+    score: Int,
+    activeResolution: Int,
+    rememberedIdentity: String?,
+    preferredDubAddons: List<String>,
+): AutoDubCandidate {
+    val resolution = autoDubStreamQualityRank(autoDubRankText())
+    return AutoDubCandidate(
+        stream = this,
+        score = score,
+        resolutionMatch = activeResolution > 0 && resolution == activeResolution,
+        resolution = resolution,
+        videoSize = behaviorHints.videoSize ?: 0L,
+        remembered = rememberedIdentity != null && playerSourceIdentityKey() == rememberedIdentity,
+        preferredAddonRank = autoDubPreferredAddonRank(addonName, preferredDubAddons),
+    )
+}
+
+/**
+ * True when the stream names no language and no dub marker, so it can only be checked by
+ * listening to it (for example "Film 1080p" from Dizipod or PowerSinema).
+ */
+internal fun StreamItem.isAutoDubUnlabeledCandidate(): Boolean {
+    if (!canBeAutoDubCandidateSource()) return false
+    val text = autoDubTextLowercase()
+    if (text.isBlank()) return false
+    if (detectedAudioLanguageCode() != null) return false
+    val tokens = text.autoDubTokens()
+    if (tokens.any(::isAutoDubLanguageToken)) return false
+    if (tokens.any { it in AutoDubTurkishDubTokenSet }) return false
+    val hasDubWord = tokens.indices.any { tokens.isAutoDubDubTokenAt(it) }
+    val hasSubtitleWord = tokens.any(::isAutoDubSubtitleToken)
+    if (hasSubtitleWord && !hasDubWord) return false
+    return true
+}
+
+private fun StreamItem.canBeAutoDubCandidateSource(): Boolean =
+    canBePlayerAudioSource() && (playableDirectUrl != null || canStreamAsP2pAudio())
+
 /**
  * The best dub candidate in [streams] for [targetLanguage], skipping the stream playing now.
  * A marked dub beats an unmarked one; among equal scores the higher resolution wins, then the
@@ -519,11 +661,7 @@ internal fun pickAutoDubCandidate(
 ): AutoDubCandidate? {
     val activeKey = activeStream?.playerSourceIdentityKey()
     val activeUrl = activeStream?.playableDirectUrl
-    val activeResolution = activeStream?.let { stream ->
-        listOfNotNull(stream.name, stream.title, stream.description, stream.behaviorHints.filename)
-            .joinToString(" ")
-            .let(::autoDubStreamQualityRank)
-    } ?: 0
+    val activeResolution = activeStream?.autoDubRankText()?.let(::autoDubStreamQualityRank) ?: 0
     return streams
         .asSequence()
         .filter { stream ->
@@ -533,17 +671,11 @@ internal fun pickAutoDubCandidate(
         .mapNotNull { stream ->
             val score = stream.autoDubScore(targetLanguage)
             if (score <= 0) return@mapNotNull null
-            val text = listOfNotNull(stream.name, stream.title, stream.description, stream.behaviorHints.filename)
-                .joinToString(" ")
-            val resolution = autoDubStreamQualityRank(text)
-            AutoDubCandidate(
-                stream = stream,
+            stream.toAutoDubCandidate(
                 score = score,
-                resolutionMatch = activeResolution > 0 && resolution == activeResolution,
-                resolution = resolution,
-                videoSize = stream.behaviorHints.videoSize ?: 0L,
-                remembered = rememberedIdentity != null && stream.playerSourceIdentityKey() == rememberedIdentity,
-                preferredAddonRank = autoDubPreferredAddonRank(stream.addonName, preferredDubAddons),
+                activeResolution = activeResolution,
+                rememberedIdentity = rememberedIdentity,
+                preferredDubAddons = preferredDubAddons,
             )
         }
         .maxWithOrNull(
@@ -553,6 +685,83 @@ internal fun pickAutoDubCandidate(
                 if (byQuality != 0) -byQuality else a.videoSize.compareTo(b.videoSize)
             },
         )
+}
+
+/**
+ * Candidates auto dub listens to one by one: streams that name the target language first, then
+ * streams with no language in their name, then every other playable stream (titles can lie about
+ * language, so even a differently named release is checked by the speech model before it can be
+ * applied). Direct files come before torrent/P2P candidates because they can be checked without
+ * starting the P2P engine. The list is capped by [limit].
+ */
+internal fun pickAutoDubTestCandidates(
+    streams: List<StreamItem>,
+    targetLanguage: String,
+    activeStream: StreamItem?,
+    rememberedIdentity: String? = null,
+    preferredDubAddons: List<String> = emptyList(),
+    excludedKeys: Set<String> = emptySet(),
+    limit: Int = AutoDubMaxCandidateAttempts,
+): List<AutoDubCandidate> {
+    if (limit <= 0) return emptyList()
+    val activeKey = activeStream?.playerSourceIdentityKey()
+    val activeUrl = activeStream?.playableDirectUrl
+    val activeResolution = activeStream?.autoDubRankText()?.let(::autoDubStreamQualityRank) ?: 0
+    val comparable = streams
+        .asSequence()
+        .filter { stream -> stream.canBeAutoDubCandidateSource() }
+        .filter { stream ->
+            val key = stream.playerSourceIdentityKey()
+            (key == null || key != activeKey) && (activeUrl == null || stream.playableDirectUrl != activeUrl)
+        }
+        .filter { stream -> (stream.playerSourceIdentityKey() ?: stream.streamLabel) !in excludedKeys }
+        .distinctBy { stream -> stream.playerSourceIdentityKey() ?: stream.streamLabel }
+        .toList()
+    val order = Comparator<AutoDubCandidate> { a, b ->
+        val aDirect = a.stream.playableDirectUrl != null
+        val bDirect = b.stream.playableDirectUrl != null
+        if (aDirect != bDirect) return@Comparator if (aDirect) -1 else 1
+        val byQuality = compareAutoDubCandidates(a, b)
+        if (byQuality != 0) byQuality else b.videoSize.compareTo(a.videoSize)
+    }
+    val named = comparable
+        .mapNotNull { stream ->
+            val score = stream.autoDubScore(targetLanguage)
+            if (score <= 0) return@mapNotNull null
+            stream.toAutoDubCandidate(
+                score = score,
+                activeResolution = activeResolution,
+                rememberedIdentity = rememberedIdentity,
+                preferredDubAddons = preferredDubAddons,
+            )
+        }
+        .sortedWith(order)
+    val namedKeys = named.mapTo(mutableSetOf()) { it.stream.playerSourceIdentityKey() ?: it.stream.streamLabel }
+    val unlabeled = comparable
+        .filter { stream -> (stream.playerSourceIdentityKey() ?: stream.streamLabel) !in namedKeys }
+        .filter { stream -> stream.isAutoDubUnlabeledCandidate() }
+        .map { stream ->
+            stream.toAutoDubCandidate(
+                score = 0,
+                activeResolution = activeResolution,
+                rememberedIdentity = rememberedIdentity,
+                preferredDubAddons = preferredDubAddons,
+            )
+        }
+        .sortedWith(order)
+    val prioritizedKeys = namedKeys + unlabeled.map { it.stream.playerSourceIdentityKey() ?: it.stream.streamLabel }
+    val otherLabeled = comparable
+        .filter { stream -> (stream.playerSourceIdentityKey() ?: stream.streamLabel) !in prioritizedKeys }
+        .map { stream ->
+            stream.toAutoDubCandidate(
+                score = 0,
+                activeResolution = activeResolution,
+                rememberedIdentity = rememberedIdentity,
+                preferredDubAddons = preferredDubAddons,
+            )
+        }
+        .sortedWith(order)
+    return (named + unlabeled + otherLabeled).take(limit)
 }
 
 private fun PlayerScreenRuntime.autoDubMemoryKey(
@@ -608,37 +817,131 @@ private fun PlayerScreenRuntime.autoDubReadyStreams(
 }
 
 /**
- * Starts the shared source search as soon as playback begins when auto dub is on, so the film
- * plays while the dub search runs and the sources panel uses the same results.
+ * Starts the shared source search as soon as playback begins when auto dub is on. Playback waits
+ * behind the preparation overlay until a remembered, embedded or verified external source is
+ * ready, or the 30 second budget runs out.
  */
 internal fun PlayerScreenRuntime.prepareAutoDubSourceSearchIfNeeded() {
-    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) ?: return
+    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
     if (
+        targetLanguage == null ||
         targetLanguage == AudioLanguageOption.DEFAULT ||
         targetLanguage == AudioLanguageOption.DEVICE ||
-        targetLanguage == AudioLanguageOption.ORIGINAL
-    ) return
-    if (activeSourceAudioUrl != null) return
+        targetLanguage == AudioLanguageOption.ORIGINAL ||
+        activeSourceAudioUrl != null
+    ) {
+        autoDubPreparing = false
+        return
+    }
+    val attemptKey = autoDubAttemptKey(targetLanguage, activePlaybackKey)
+    if (autoDubManualOverrideAttemptKey == attemptKey) {
+        autoDubPreparing = false
+        return
+    }
+    if (autoDubJob?.isActive == true) {
+        if (autoDubJobKey == attemptKey) return
+        autoDubJob?.cancel()
+        autoDubJob = null
+        autoDubJobKey = null
+    }
     ensureAutoDubLanguageModel()
-    startAutoDubIfNeeded()
+    startAutoDubIfNeeded(gatePlayback = true)
+}
+
+/** Stops auto dub for this attempt after the viewer picked an audio source by hand. */
+internal fun PlayerScreenRuntime.onManualAudioSourceSelected() {
+    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)
+    val attemptKey = targetLanguage?.let { autoDubAttemptKey(it, activePlaybackKey) }
+    autoDubJob?.cancel()
+    autoDubJob = null
+    autoDubJobKey = null
+    autoDubSearching = false
+    autoDubPreparing = false
+    autoDubActiveStreamKey = null
+    if (attemptKey != null) {
+        autoDubStartupGateReleasedAttemptKey = attemptKey
+        autoDubManualOverrideAttemptKey = attemptKey
+    }
+}
+
+private fun PlayerScreenRuntime.autoDubAttemptKey(
+    targetLanguage: String,
+    playbackKey: PlaybackKey,
+): String = listOf(
+    targetLanguage,
+    playbackKey.sourceIdentity,
+    playbackKey.videoId.orEmpty(),
+    playbackKey.seasonNumber?.toString().orEmpty(),
+    playbackKey.episodeNumber?.toString().orEmpty(),
+).joinToString("|")
+
+private fun PlayerScreenRuntime.autoDubPreparationRemainingMs(start: TimeMark): Long =
+    (AutoDubPreparationTimeoutMs - start.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L)
+
+private fun PlayerScreenRuntime.clearAutoDubStoredSource(targetLanguage: String) {
+    val videoId = activeVideoId ?: return
+    val requestType = contentType ?: parentMetaType
+    val memoryKey = autoDubMemoryKey(targetLanguage, requestType, videoId)
+    runCatching { PlayerTrackPreferenceStorage.saveAutoDubSource(memoryKey, null) }
+}
+
+private fun PlayerScreenRuntime.applyPreparedAutoDubSource(
+    stream: StreamItem,
+    delayMs: Int,
+    targetLanguage: String,
+    attemptKey: String,
+    memoryKey: String,
+) {
+    val identity = autoDubStreamKey(stream)
+    autoDubActiveStreamKey = identity
+    autoDubVerifiedLanguageCode = normalizeLanguageCode(targetLanguage)
+    selectPlayerAudioSource(stream, notifyOnApplied = false)
+    if (delayMs != 0) applyAutoSyncedAudioDelay(delayMs)
+    rememberAutoDubPick(memoryKey, identity)
+    autoDubPreparedAttemptKey = attemptKey
+    autoDubPreparing = false
+    autoDubStartupGateReleasedAttemptKey = attemptKey
+    autoDubSearching = false
+    autoDubLog.i { "applied source=${stream.streamLabel} delayMs=$delayMs" }
 }
 
 /**
- * Called from [refreshTracks] and when playback starts. Uses the video's own track when it is in
- * the auto dub language; otherwise searches all add-ons in the background, waits for the search
- * to finish before loading a dub, lets a candidate settle so a better one can still arrive,
- * replaces the loaded dub with a better one, and retries after a finished search when no dub was
- * found yet. The viewer's own audio source is never replaced.
+ * Called from [refreshTracks] and when playback starts. It first loads the dub source remembered
+ * for this title or episode; otherwise it checks the video's own tracks for an embedded dub, then
+ * listens to external candidates in the background and accepts one only after both its language
+ * and its audio-video alignment are verified. No source is accepted after the preparation time
+ * limit; the viewer then continues with the video's own audio and Turkish subtitles.
  */
-internal fun PlayerScreenRuntime.startAutoDubIfNeeded() {
+internal fun PlayerScreenRuntime.startAutoDubIfNeeded(gatePlayback: Boolean = true) {
     if (!hasCoroutineScope()) return
-    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) ?: return
+    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) ?: run {
+        autoDubPreparing = false
+        return
+    }
     if (
         targetLanguage == AudioLanguageOption.DEFAULT ||
         targetLanguage == AudioLanguageOption.DEVICE ||
         targetLanguage == AudioLanguageOption.ORIGINAL
-    ) return
-    if (activeSourceAudioUrl != null) return
+    ) {
+        autoDubPreparing = false
+        return
+    }
+    if (activeSourceAudioUrl != null) {
+        autoDubPreparing = false
+        return
+    }
+    val videoId = activeVideoId ?: run {
+        autoDubPreparing = false
+        return
+    }
+    val requestType = contentType ?: parentMetaType
+    val playbackKey = activePlaybackKey
+    val attemptKey = autoDubAttemptKey(targetLanguage, playbackKey)
+    if (autoDubManualOverrideAttemptKey == attemptKey) {
+        autoDubPreparing = false
+        return
+    }
+
     // The video's own tracks may arrive in more than one scan; the dub pick is cheap and stays
     // checked, so a late dub track still wins over the first partial list.
     val embedded = if (audioTracks.isNotEmpty()) {
@@ -647,7 +950,11 @@ internal fun PlayerScreenRuntime.startAutoDubIfNeeded() {
         null
     }
     if (embedded != null) {
-        selectAutoDubEmbeddedTrack(embedded)
+        selectAutoDubEmbeddedTrack(embedded, attemptKey)
+        return
+    }
+    if (autoDubPreparedAttemptKey == attemptKey) {
+        autoDubPreparing = false
         return
     }
     // The stream playing now can itself already be a release in the wanted language (its title
@@ -660,38 +967,69 @@ internal fun PlayerScreenRuntime.startAutoDubIfNeeded() {
     if (activeStreamIsTargetDub && audioTracks.isNotEmpty()) {
         val ownTrack = pickBestEmbeddedAudioTrack(audioTracks)
         if (ownTrack != null) {
-            selectAutoDubEmbeddedTrack(ownTrack)
+            selectAutoDubEmbeddedTrack(ownTrack, attemptKey)
             return
         }
     }
-    val videoId = activeVideoId ?: return
-    val requestType = contentType ?: parentMetaType
-    val playbackKey = activePlaybackKey
-    val attemptKey = listOf(
-        targetLanguage,
-        playbackKey.sourceIdentity,
-        playbackKey.videoId.orEmpty(),
-        playbackKey.seasonNumber?.toString().orEmpty(),
-        playbackKey.episodeNumber?.toString().orEmpty(),
-    ).joinToString("|")
     if (autoDubJob?.isActive == true) {
         if (autoDubJobKey == attemptKey) return
         autoDubJob?.cancel()
         autoDubJob = null
     }
+    val shouldHoldPlayback = gatePlayback && autoDubStartupGateReleasedAttemptKey != attemptKey
+    autoDubLog.i {
+        "start lang=$targetLanguage hold=$shouldHoldPlayback source=${activeStream?.streamLabel.orEmpty()}"
+    }
     autoDubJobKey = attemptKey
-    autoDubSearching = true
+    // Scan silently in the background; do not show searching/applying UI while the user watches.
+    autoDubSearching = false
     autoDubActiveStreamKey = null
+    autoDubPreparing = shouldHoldPlayback
     val memoryKey = autoDubMemoryKey(targetLanguage, requestType, videoId)
     val seasonNumber = activeSeasonNumber
     val episodeNumber = activeEpisodeNumber
     val parentMetaId = parentMetaId
     val verifier = createAudioDubLanguageVerifier()
-    autoDubJob = scope.launch {
+    val launchedJob = scope.launch {
         try {
+            val preparationStart = TimeSource.Monotonic.markNow()
+            if (shouldHoldPlayback) {
+                // Never keep the film waiting longer than the startup budget; the search goes on.
+                scope.launch {
+                    delay(AutoDubStartupGateTimeoutMs)
+                    if (
+                        autoDubJobKey == attemptKey &&
+                        activePlaybackKey == playbackKey &&
+                        autoDubPreparing
+                    ) {
+                        autoDubPreparing = false
+                        autoDubStartupGateReleasedAttemptKey = attemptKey
+                    }
+                }
+            }
             var preferredEntries = runCatching { PlayerTrackPreferenceStorage.loadPreferredDubAddons() }
                 .getOrDefault(emptyList())
             var preferredNames = autoDubPreferredAddonNames(preferredEntries, targetLanguage)
+
+            // A dub source found and verified before opens at once, without a new search.
+            val stored = runCatching { PlayerTrackPreferenceStorage.loadAutoDubSource(memoryKey) }.getOrNull()
+            if (stored != null) {
+                val storedStream = stored.toStreamItem()
+                val storedKey = autoDubStreamKey(storedStream)
+                if (storedKey in autoDubRejectedStreamKeys) {
+                    runCatching { PlayerTrackPreferenceStorage.saveAutoDubSource(memoryKey, null) }
+                } else {
+                    applyPreparedAutoDubSource(
+                        stream = storedStream,
+                        delayMs = stored.delayMs,
+                        targetLanguage = targetLanguage,
+                        attemptKey = attemptKey,
+                        memoryKey = memoryKey,
+                    )
+                    return@launch
+                }
+            }
+
             // Joins the source search started when playback began (or one already finished).
             PlayerStreamsRepository.loadSources(
                 type = requestType,
@@ -700,33 +1038,30 @@ internal fun PlayerScreenRuntime.startAutoDubIfNeeded() {
                 episode = episodeNumber,
                 parentMetaId = parentMetaId,
             )
-            var applied: AutoDubCandidate? = null
-            var appliedIdentity: String? = null
-            var pendingIdentity: String? = null
-            var pendingRounds = 0
             var loadingWaitRounds = 0
             var settledRounds = 0
-            var idleRounds = 0
+            var mediaWaitRounds = 0
             while (true) {
                 if (activePlaybackKey != playbackKey) return@launch
                 if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != targetLanguage) {
                     return@launch
                 }
-                // Embedded tracks can arrive while the search is running: a dub track in the
-                // video's own audio always wins over an external file.
                 val embeddedNow = if (audioTracks.isNotEmpty()) {
                     pickEmbeddedDubTrack(audioTracks.filterNot { it.isExternal }, targetLanguage)
                 } else {
                     null
                 }
                 if (embeddedNow != null) {
-                    selectAutoDubEmbeddedTrack(embeddedNow)
+                    selectAutoDubEmbeddedTrack(embeddedNow, attemptKey)
                     return@launch
                 }
                 if (activeSourceAudioUrl != null) {
-                    // A picked audio source that auto dub did not choose belongs to the viewer.
-                    val activeKey = activeAudioSourceStream?.let(::autoDubStreamKey)
-                    if (appliedIdentity == null || activeKey != appliedIdentity) return@launch
+                    // Auto dub has not switched the audio itself; this source belongs to the viewer.
+                    return@launch
+                }
+                if (autoDubPreparationRemainingMs(preparationStart) <= 0L) {
+                    finishAutoDubPreparationWithoutDub(memoryKey, attemptKey)
+                    return@launch
                 }
                 val sourceState = PlayerStreamsRepository.sourceState.value
                 val loading = sourceState.isAnyLoading || sourceState.groups.any { it.isLoading }
@@ -734,161 +1069,285 @@ internal fun PlayerScreenRuntime.startAutoDubIfNeeded() {
                 if (loading) loadingWaitRounds++ else loadingWaitRounds = 0
                 val sourcesSettled = !loading ||
                     loadingWaitRounds * AutoDubSearchPollMs >= AutoDubSourceLoadingTimeoutMs
-                val pick = pickAutoDubCandidate(
-                    streams = autoDubReadyStreams(requestType, videoId)
-                        .filterNot { stream ->
-                            autoDubStreamKey(stream) in autoDubRejectedStreamKeys
-                        },
+                if (!sourcesSettled) {
+                    settledRounds = 0
+                    delay(AutoDubSearchPollMs)
+                    continue
+                }
+                settledRounds++
+                if (settledRounds < AutoDubCandidateSettleRounds) {
+                    delay(AutoDubSearchPollMs)
+                    continue
+                }
+                // Embedded tracks and the film duration must be read before an external candidate
+                // can be judged; wait a little for them, but never past the preparation limit.
+                val tracksChecked = audioTracks.isNotEmpty() ||
+                    (playerController != null && playbackSnapshotKey == playbackKey && !playbackSnapshot.isLoading)
+                val durationReady = playbackSnapshot.durationMs > 0L
+                if (!(tracksChecked && durationReady) &&
+                    mediaWaitRounds * AutoDubSearchPollMs < AutoDubMediaReadyMaxWaitMs
+                ) {
+                    mediaWaitRounds++
+                    delay(AutoDubSearchPollMs)
+                    continue
+                }
+                if (playbackSnapshot.durationMs < AutoDubSyncMinDurationMs) {
+                    // Without the film duration the sound cannot be verified against the picture.
+                    finishAutoDubPreparationWithoutDub(memoryKey, attemptKey)
+                    return@launch
+                }
+                val triedKeys = autoDubTriedStreamKeysByItem.getOrPut(memoryKey) { mutableSetOf() }
+                val remaining = (AutoDubMaxCandidateAttempts - triedKeys.size).coerceAtLeast(0)
+                if (remaining == 0) {
+                    finishAutoDubPreparationWithoutDub(memoryKey, attemptKey)
+                    return@launch
+                }
+                val excluded = autoDubRejectedStreamKeys + triedKeys
+                val candidates = pickAutoDubTestCandidates(
+                    streams = autoDubReadyStreams(requestType, videoId),
                     targetLanguage = targetLanguage,
                     activeStream = activeStream,
                     rememberedIdentity = AutoDubRememberedPicks[memoryKey],
                     preferredDubAddons = preferredNames,
+                    excludedKeys = excluded,
+                    limit = remaining,
                 )
-                val pickIdentity = pick?.stream?.let(::autoDubStreamKey)
-                if (pick != null && pickIdentity != null) {
-                    if (pendingIdentity == pickIdentity) {
-                        pendingRounds++
-                    } else {
-                        pendingIdentity = pickIdentity
-                        pendingRounds = 1
-                    }
-                } else {
-                    pendingIdentity = null
-                    pendingRounds = 0
+                autoDubLog.i {
+                    "candidates=${candidates.size} tried=${triedKeys.size} " +
+                        "first=${candidates.firstOrNull()?.stream?.streamLabel.orEmpty()}"
                 }
-                val appliedStillActive = applied != null &&
-                    activeSourceAudioUrl != null &&
-                    activeAudioSourceStream?.let(::autoDubStreamKey) == appliedIdentity
-                val candidateReady = pick != null && pickIdentity != null && sourcesSettled &&
-                    pendingRounds >= AutoDubCandidateSettleRounds
-                if (
-                    candidateReady &&
-                    pick != null &&
-                    (applied == null || (appliedStillActive && pick.isMeaningfullyBetterThan(applied)))
-                ) {
-                    applied = pick
-                    appliedIdentity = pickIdentity
-                    pendingIdentity = null
-                    pendingRounds = 0
-                    settledRounds = 0
-                    idleRounds = 0
-                    autoDubActiveStreamKey = pickIdentity
-                    selectPlayerAudioSource(pick.stream, notifyOnApplied = false)
-                    val videoIdentity = listOf(
-                        playbackKey.sourceIdentity,
-                        playbackKey.videoId.orEmpty(),
-                        seasonNumber?.toString().orEmpty(),
-                        episodeNumber?.toString().orEmpty(),
-                    ).joinToString("|")
-                    val verification = verifyAutoDubCandidate(
-                        stream = pick.stream,
-                        identity = pickIdentity,
+                if (candidates.isEmpty()) {
+                    finishAutoDubPreparationWithoutDub(memoryKey, attemptKey)
+                    return@launch
+                }
+                val videoIdentity = listOf(
+                    playbackKey.sourceIdentity,
+                    playbackKey.videoId.orEmpty(),
+                    seasonNumber?.toString().orEmpty(),
+                    episodeNumber?.toString().orEmpty(),
+                ).joinToString("|")
+                var modelUnavailable = false
+                for (candidate in candidates) {
+                    if (activePlaybackKey != playbackKey) return@launch
+                    if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != targetLanguage) {
+                        return@launch
+                    }
+                    val embeddedDuring = if (audioTracks.isNotEmpty()) {
+                        pickEmbeddedDubTrack(audioTracks.filterNot { it.isExternal }, targetLanguage)
+                    } else {
+                        null
+                    }
+                    if (embeddedDuring != null) {
+                        selectAutoDubEmbeddedTrack(embeddedDuring, attemptKey)
+                        return@launch
+                    }
+                    if (activeSourceAudioUrl != null) return@launch
+                    val identity = autoDubStreamKey(candidate.stream)
+                    if (identity in triedKeys || identity in autoDubRejectedStreamKeys) continue
+                    if (triedKeys.size >= AutoDubMaxCandidateAttempts) break
+                    val verification = verifyAutoDubCandidateSilently(
+                        candidate = candidate,
                         videoIdentity = videoIdentity,
                         targetLanguage = targetLanguage,
                         verifier = verifier,
                         playbackKey = playbackKey,
+                        preparationStart = preparationStart,
                     )
-                    if (verification == AutoDubVerificationResult.Aborted) return@launch
-                    if (verification == AutoDubVerificationResult.Rejected) {
-                        autoDubRejectedStreamKeys += pickIdentity
-                        val activeKey = activeAudioSourceStream?.let(::autoDubStreamKey)
-                        if (activeKey == pickIdentity || (activeSourceAudioUrl != null && activeKey == null)) {
-                            clearPlayerAudioSource()
+                    when (verification) {
+                        AutoDubVerificationResult.Aborted -> return@launch
+                        AutoDubVerificationResult.ModelUnavailable -> {
+                            autoDubLog.i { "model not ready; waiting" }
+                            modelUnavailable = true
+                            break
                         }
-                        autoDubActiveStreamKey = null
-                        applied = null
-                        appliedIdentity = null
-                        pendingIdentity = null
-                        pendingRounds = 0
-                        settledRounds = 0
-                        idleRounds = 0
-                        autoDubSearching = true
-                    } else {
-                        rememberAutoDubPick(memoryKey, pickIdentity)
-                        val updatedEntries = recordPreferredDubAddon(
-                            entries = preferredEntries,
-                            languageCode = targetLanguage,
-                            addonName = pick.stream.addonName,
-                        )
-                        if (updatedEntries != preferredEntries) {
-                            preferredEntries = updatedEntries
-                            preferredNames = autoDubPreferredAddonNames(preferredEntries, targetLanguage)
-                            runCatching { PlayerTrackPreferenceStorage.savePreferredDubAddons(preferredEntries) }
+                        AutoDubVerificationResult.Inconclusive -> {
+                            // This one file had no clear speech; keep checking the remaining candidates.
+                            autoDubLog.i { "inconclusive id=$identity" }
+                            triedKeys += identity
                         }
-                        scope.launch {
-                            NuvioToastController.show(
-                                getString(Res.string.player_audio_source_auto_selected, pick.stream.streamLabel),
+                        AutoDubVerificationResult.Rejected -> {
+                            autoDubLog.i { "rejected id=$identity" }
+                            triedKeys += identity
+                            autoDubRejectedStreamKeys += identity
+                        }
+                        is AutoDubVerificationResult.Accepted -> {
+                            autoDubLog.i { "accepted id=$identity delayMs=${verification.delayMs}" }
+                            triedKeys += identity
+                            val delayMs = verification.delayMs
+                            val persisted = candidate.stream.toPersistedAutoDubSource(delayMs)
+                            if (persisted != null) {
+                                runCatching {
+                                    PlayerTrackPreferenceStorage.saveAutoDubSource(memoryKey, persisted)
+                                }
+                            }
+                            applyPreparedAutoDubSource(
+                                stream = candidate.stream,
+                                delayMs = delayMs,
+                                targetLanguage = targetLanguage,
+                                attemptKey = attemptKey,
+                                memoryKey = memoryKey,
                             )
+                            val updatedEntries = recordPreferredDubAddon(
+                                entries = preferredEntries,
+                                languageCode = targetLanguage,
+                                addonName = candidate.stream.addonName,
+                            )
+                            if (updatedEntries != preferredEntries) {
+                                preferredEntries = updatedEntries
+                                preferredNames = autoDubPreferredAddonNames(preferredEntries, targetLanguage)
+                                runCatching {
+                                    PlayerTrackPreferenceStorage.savePreferredDubAddons(preferredEntries)
+                                }
+                            }
+                            return@launch
                         }
                     }
                 }
-                if (!sourcesSettled) {
-                    settledRounds = 0
-                    idleRounds = 0
-                } else {
-                    settledRounds++
-                    if (applied == null) idleRounds++
+                if (modelUnavailable) {
+                    // The speech model is still downloading; keep the overlay up within the limit.
+                    if (autoDubPreparationRemainingMs(preparationStart) <= 0L) {
+                        finishAutoDubPreparationWithoutDub(memoryKey, attemptKey)
+                        return@launch
+                    }
+                    delay(1_000L)
+                    continue
                 }
-                val appliedActive = applied != null &&
-                    activeSourceAudioUrl != null &&
-                    activeAudioSourceStream?.let(::autoDubStreamKey) == appliedIdentity
-                val betterCandidatePending = applied != null && pendingIdentity != null &&
-                    pendingIdentity != appliedIdentity
-                autoDubSearching = (loading && !sourcesSettled) ||
-                    (applied == null && pick != null) ||
-                    (appliedActive && betterCandidatePending)
-                // The applied dub and the finished search leave nothing more to watch.
-                // While any add-on is still loading, keep scanning new results.
-                if (appliedActive && !loading && sourcesSettled && settledRounds >= 3 && !betterCandidatePending) {
-                    autoDubSearching = false
-                    return@launch
-                }
-                if (
-                    applied == null &&
-                    !loading &&
-                    sourcesSettled &&
-                    settledRounds >= 3 &&
-                    idleRounds * AutoDubSearchPollMs >= AutoDubBackgroundSearchRetryMs
-                ) {
-                    settledRounds = 0
-                    idleRounds = 0
-                    loadingWaitRounds = 0
-                    autoDubSearching = true
-                    PlayerStreamsRepository.loadSources(
-                        type = requestType,
-                        videoId = videoId,
-                        season = seasonNumber,
-                        episode = episodeNumber,
-                        parentMetaId = parentMetaId,
-                        forceRefresh = true,
-                    )
-                }
-                delay(AutoDubSearchPollMs)
+                finishAutoDubPreparationWithoutDub(memoryKey, attemptKey)
+                return@launch
             }
         } finally {
-            if (autoDubJobKey == attemptKey) {
+            if (autoDubJob === coroutineContext[Job]) {
                 autoDubJobKey = null
                 autoDubSearching = false
+                autoDubPreparing = false
+                autoDubJob = null
+                if (autoDubStartupGateReleasedAttemptKey != attemptKey) {
+                    autoDubStartupGateReleasedAttemptKey = attemptKey
+                }
             }
+        }
+    }
+    autoDubJob = launchedJob
+}
+
+private suspend fun PlayerScreenRuntime.finishAutoDubPreparationWithoutDub(
+    memoryKey: String,
+    attemptKey: String,
+) {
+    autoDubPreparedAttemptKey = attemptKey
+    autoDubPreparing = false
+    autoDubStartupGateReleasedAttemptKey = attemptKey
+    autoDubSearching = false
+    autoDubLog.i { "no dub verified; keep own audio attempt=$attemptKey" }
+    enableTurkishSubtitleFallbackIfNeeded()
+    val playbackKey = activePlaybackKey
+    // The film keeps playing. Look again after a while: slow add-ons, the model download and
+    // temporarily failing sources must not stop auto dub from finding the right audio later.
+    if (!hasCoroutineScope()) return
+    scope.launch {
+        delay(AutoDubBackgroundSearchRetryMs)
+        if (activePlaybackKey != playbackKey) return@launch
+        if (activeSourceAudioUrl != null) return@launch
+        if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) == null) return@launch
+        if (autoDubJob?.isActive == true) return@launch
+        if (autoDubPreparedAttemptKey == attemptKey) {
+            autoDubPreparedAttemptKey = null
+            startAutoDubIfNeeded(gatePlayback = false)
         }
     }
 }
 
 /**
- * The opened audio source turned out to be in another language than the dub language: blacklist
- * it, go back to the video's own audio and keep searching for the next dub stream.
+ * Picks a Turkish subtitle for the film while it plays with its own audio. Built-in tracks come
+ * first, then add-on subtitles; it waits a short while for the track lists to arrive.
  */
-internal fun PlayerScreenRuntime.rejectAutoDubAudioSource(stream: StreamItem) {
-    autoDubRejectedStreamKeys += autoDubStreamKey(stream)
+internal fun PlayerScreenRuntime.enableTurkishSubtitleFallbackIfNeeded() {
+    if (!hasCoroutineScope()) return
+    val playbackKey = activePlaybackKey
+    scope.launch {
+        repeat(12) {
+            if (activePlaybackKey != playbackKey) return@launch
+            val activeAddon = selectedAddonSubtitle
+            val currentBuiltIn = availableSubtitleTracks.firstOrNull { it.index == activeSubtitleIndex }
+            val alreadyTurkish = (useCustomSubtitles && activeAddon != null &&
+                addonSubtitleMatchesLanguage(activeAddon, "tr")) ||
+                (!useCustomSubtitles && currentBuiltIn != null &&
+                    subtitleTrackMatchesLanguage(currentBuiltIn, "tr"))
+            if (alreadyTurkish) return@launch
+            val builtIn = availableSubtitleTracks.firstOrNull { track ->
+                track.index >= 0 && subtitleTrackMatchesLanguage(track, "tr")
+            }
+            if (builtIn != null) {
+                selectBuiltInSubtitleByUser(builtIn.index)
+                return@launch
+            }
+            val addon = visibleAddonSubtitles.firstOrNull { subtitle ->
+                addonSubtitleMatchesLanguage(subtitle, "tr")
+            }
+            if (addon != null) {
+                selectAddonSubtitleByUser(addon)
+                return@launch
+            }
+            delay(500L)
+        }
+    }
+}
+
+/**
+ * The loaded dub audio failed during playback: drop it, forget the remembered source and keep
+ * looking for the next verified source while the video continues with its own audio.
+ */
+internal fun PlayerScreenRuntime.tryAutoDubFallbackAfterAudioFailure(): Boolean {
+    val active = activeAudioSourceStream ?: return false
+    val activeDubKey = autoDubActiveStreamKey ?: return false
+    if (activeSourceAudioUrl == null) return false
+    val targetLanguage = normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) ?: return false
+    if (
+        targetLanguage == AudioLanguageOption.DEFAULT ||
+        targetLanguage == AudioLanguageOption.DEVICE ||
+        targetLanguage == AudioLanguageOption.ORIGINAL
+    ) return false
+    autoDubRejectedStreamKeys += activeDubKey
+    autoDubRejectedStreamKeys += autoDubStreamKey(active)
+    autoDubLog.w { "audio source failed; fallback source=${active.streamLabel}" }
+    clearAutoDubStoredSource(targetLanguage)
+    val videoId = activeVideoId
+    if (videoId != null) {
+        val memoryKey = autoDubMemoryKey(targetLanguage, contentType ?: parentMetaType, videoId)
+        autoDubNotFoundNotifiedKeys.remove(memoryKey)
+    }
     autoDubActiveStreamKey = null
+    autoDubPreparedAttemptKey = null
     autoDubJob?.cancel()
     autoDubJob = null
     autoDubJobKey = null
+    autoDubPreparing = false
+    autoDubStartupGateReleasedAttemptKey = autoDubAttemptKey(targetLanguage, activePlaybackKey)
     clearPlayerAudioSource()
-    scope.launch {
-        NuvioToastController.show(getString(Res.string.player_audio_source_wrong_language))
+    errorMessage = null
+    startAutoDubIfNeeded(gatePlayback = false)
+    return true
+}
+
+/**
+ * The opened audio source turned out to be in another language than the dub language: blacklist
+ * it, forget the remembered source, go back to the video's own audio and try the next dub.
+ */
+internal fun PlayerScreenRuntime.rejectAutoDubAudioSource(stream: StreamItem) {
+    autoDubLog.w { "rejected loaded audio source=${stream.streamLabel}" }
+    autoDubRejectedStreamKeys += autoDubStreamKey(stream)
+    normalizeLanguageCode(playerSettingsUiState.autoDubLanguage)?.let { language ->
+        clearAutoDubStoredSource(language)
+        autoDubStartupGateReleasedAttemptKey = autoDubAttemptKey(language, activePlaybackKey)
     }
-    startAutoDubIfNeeded()
+    autoDubActiveStreamKey = null
+    autoDubPreparedAttemptKey = null
+    autoDubJob?.cancel()
+    autoDubJob = null
+    autoDubJobKey = null
+    autoDubPreparing = false
+    clearPlayerAudioSource()
+    startAutoDubIfNeeded(gatePlayback = true)
 }
 
 /** Rejects the external audio source auto dub loaded now, such as a video with music only. */
@@ -900,58 +1359,209 @@ internal fun PlayerScreenRuntime.rejectActiveAutoDubAudioSource() {
 private fun autoDubStreamKey(stream: StreamItem): String =
     stream.playerSourceIdentityKey() ?: stream.streamLabel
 
-private enum class AutoDubVerificationResult { Accepted, Rejected, Aborted }
+private sealed interface AutoDubVerificationResult {
+    data class Accepted(val delayMs: Int) : AutoDubVerificationResult
+    data object Rejected : AutoDubVerificationResult
+    data object Aborted : AutoDubVerificationResult
+    data object ModelUnavailable : AutoDubVerificationResult
+    data object Inconclusive : AutoDubVerificationResult
+}
+
+private data class AutoDubDetection(val language: String?)
 
 /**
- * Waits for the picked stream to load as the audio source and checks with the speech model that
- * it is really spoken in [targetLanguage]. When the model is not ready yet the stream is kept so
- * playback is not blocked; a detected other or undetermined language rejects the stream.
+ * Listens to the candidate's own file in the background and checks with the speech model that it
+ * is really spoken in [targetLanguage]. Direct URLs are checked as-is; torrent/P2P candidates are
+ * opened through a temporary local P2P stream only when the main video is not using the P2P engine.
+ * A candidate is accepted only when the language is verified and the audio lines up with the video.
  */
-private suspend fun PlayerScreenRuntime.verifyAutoDubCandidate(
-    stream: StreamItem,
-    identity: String,
+private suspend fun PlayerScreenRuntime.verifyAutoDubCandidateSilently(
+    candidate: AutoDubCandidate,
     videoIdentity: String,
     targetLanguage: String,
     verifier: AudioDubLanguageVerifier?,
     playbackKey: PlaybackKey,
+    preparationStart: TimeMark,
 ): AutoDubVerificationResult {
-    if (verifier == null) return AutoDubVerificationResult.Accepted
-    var waitedMs = 0L
-    while (activeSourceAudioUrl == null && waitedMs < AutoDubSourceLoadingTimeoutMs) {
-        if (activePlaybackKey != playbackKey) return AutoDubVerificationResult.Aborted
-        val loadedKey = activeAudioSourceStream?.let(::autoDubStreamKey)
-        if (loadedKey != null && loadedKey != identity) return AutoDubVerificationResult.Aborted
-        delay(200L)
-        waitedMs += 200L
-    }
     if (activePlaybackKey != playbackKey) return AutoDubVerificationResult.Aborted
-    val url = activeSourceAudioUrl ?: return AutoDubVerificationResult.Rejected
-    val detected = try {
-        verifier.detectLanguage(
-            cacheKey = autoDubLanguageCacheKey(videoIdentity, stream),
-            url = url,
-            headers = activeAudioSourceHeaders,
-            durationMs = playbackSnapshot.durationMs,
+    val stream = candidate.stream
+    var p2pStartedForCheck = false
+    try {
+        val resolved = resolveAutoDubCandidateUrl(stream, preparationStart)
+        p2pStartedForCheck = resolved.startedP2p
+        val url = resolved.url ?: return resolved.failure
+        val headers = resolved.headers
+
+        // Without a speech verifier we cannot be sure about the language; never auto-apply a dub.
+        if (verifier == null) return AutoDubVerificationResult.ModelUnavailable
+
+        val remainingForLanguage = minOf(
+            AutoDubLanguageCheckMaxMs,
+            autoDubPreparationRemainingMs(preparationStart),
+        )
+        if (remainingForLanguage <= 0L) return AutoDubVerificationResult.Rejected
+        val completed = try {
+            withTimeoutOrNull(remainingForLanguage + AutoDubCandidateTimeoutGraceMs) {
+                AutoDubDetection(
+                    verifier.detectLanguage(
+                        cacheKey = autoDubLanguageCacheKey(videoIdentity, stream),
+                        url = url,
+                        headers = headers,
+                        durationMs = playbackSnapshot.durationMs,
+                        timeoutMs = remainingForLanguage,
+                    ),
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return AutoDubVerificationResult.Inconclusive
+        } ?: return AutoDubVerificationResult.Inconclusive
+        if (activePlaybackKey != playbackKey) return AutoDubVerificationResult.Aborted
+        if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != targetLanguage) {
+            return AutoDubVerificationResult.Aborted
+        }
+        if (activeSourceAudioUrl != null) return AutoDubVerificationResult.Aborted
+        val detected = completed.language
+        autoDubLog.i {
+            "lang source=${stream.streamLabel} detected=$detected target=$targetLanguage"
+        }
+        if (detected == null) {
+            // Do not guess the language from titles. Unverified audio must not be auto-applied.
+            return AutoDubVerificationResult.Inconclusive
+        } else if (!audioDubLanguageAccepted(detected, targetLanguage)) {
+            return AutoDubVerificationResult.Rejected
+        }
+
+        val analyzer = createAudioSourceSyncAnalyzer() ?: return AutoDubVerificationResult.Rejected
+        val remainingForSync = autoDubPreparationRemainingMs(preparationStart)
+        if (remainingForSync <= 0L) return AutoDubVerificationResult.Rejected
+        val isP2p = activeTorrentInfoHash != null
+        val referenceUrl = if (isP2p) {
+            p2pResolvedSourceUrl ?: return AutoDubVerificationResult.Rejected
+        } else {
+            activeSourceUrl
+        }
+        val referenceHeaders = if (isP2p) emptyMap() else activeSourceHeaders
+        fun usableLanguage(raw: String?): String? =
+            raw?.trim()?.takeIf {
+                it.isNotBlank() &&
+                    !it.equals("und", ignoreCase = true) &&
+                    !it.equals("unknown", ignoreCase = true)
+            }
+        val referenceLanguage = usableLanguage(
+            audioTracks.firstOrNull { it.isSelected && !it.isExternal }?.language
+                ?: audioTracks.firstOrNull { !it.isExternal }?.language,
+        )
+        val syncOutcome = try {
+            withTimeoutOrNull(remainingForSync + AutoDubCandidateTimeoutGraceMs) {
+                analyzer.analyzeAlignment(
+                    referenceUrl = referenceUrl,
+                    referenceHeaders = referenceHeaders,
+                    targetUrl = url,
+                    targetHeaders = headers,
+                    durationMs = playbackSnapshot.durationMs,
+                    referenceLanguage = referenceLanguage,
+                    targetLanguage = targetLanguage,
+                    timeoutMs = remainingForSync,
+                )
+            } ?: AudioSourceSyncOutcome.Unreliable
+        } catch (timeout: TimeoutCancellationException) {
+            AudioSourceSyncOutcome.Unreliable
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AudioSourceSyncOutcome.Unreliable
+        }
+        if (activePlaybackKey != playbackKey) return AutoDubVerificationResult.Aborted
+        if (normalizeLanguageCode(playerSettingsUiState.autoDubLanguage) != targetLanguage) {
+            return AutoDubVerificationResult.Aborted
+        }
+        if (activeSourceAudioUrl != null) return AutoDubVerificationResult.Aborted
+        autoDubLog.i { "sync source=${stream.streamLabel} outcome=$syncOutcome" }
+        return when (syncOutcome) {
+            is AudioSourceSyncOutcome.Matched -> AutoDubVerificationResult.Accepted(syncOutcome.delayMs)
+            AudioSourceSyncOutcome.Unreliable -> AutoDubVerificationResult.Rejected
+        }
+    } finally {
+        if (p2pStartedForCheck) {
+            runCatching { P2pStreamingEngine.stopStream() }
+        }
+    }
+}
+
+private data class AutoDubResolvedCandidate(
+    val url: String?,
+    val headers: Map<String, String>,
+    val startedP2p: Boolean,
+    val failure: AutoDubVerificationResult,
+)
+
+private suspend fun PlayerScreenRuntime.resolveAutoDubCandidateUrl(
+    stream: StreamItem,
+    preparationStart: TimeMark,
+): AutoDubResolvedCandidate {
+    stream.playableDirectUrl?.let { direct ->
+        return AutoDubResolvedCandidate(
+            url = direct,
+            headers = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
+            startedP2p = false,
+            failure = AutoDubVerificationResult.Rejected,
+        )
+    }
+    if (!stream.canStreamAsP2pAudio()) {
+        return AutoDubResolvedCandidate(null, emptyMap(), false, AutoDubVerificationResult.Rejected)
+    }
+    if (activeTorrentInfoHash != null || audioSourceP2pInfoHash != null) {
+        return AutoDubResolvedCandidate(null, emptyMap(), false, AutoDubVerificationResult.Rejected)
+    }
+    val remaining = autoDubPreparationRemainingMs(preparationStart)
+    if (remaining <= 0L) {
+        return AutoDubResolvedCandidate(null, emptyMap(), false, AutoDubVerificationResult.Rejected)
+    }
+    val infoHash = stream.p2pInfoHash
+        ?: return AutoDubResolvedCandidate(null, emptyMap(), false, AutoDubVerificationResult.Rejected)
+    return try {
+        val localUrl = withTimeoutOrNull(remaining) {
+            P2pStreamingEngine.startStream(
+                P2pStreamRequest(
+                    infoHash = infoHash,
+                    fileIdx = stream.p2pFileIdx,
+                    filename = stream.behaviorHints.filename,
+                    trackers = stream.p2pTrackers,
+                ),
+            )
+        } ?: return AutoDubResolvedCandidate(null, emptyMap(), false, AutoDubVerificationResult.Rejected)
+        AutoDubResolvedCandidate(
+            url = localUrl,
+            headers = emptyMap(),
+            startedP2p = true,
+            failure = AutoDubVerificationResult.Rejected,
         )
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        null
-    } ?: return AutoDubVerificationResult.Accepted
-    return if (audioDubLanguageAccepted(detected, targetLanguage)) {
-        AutoDubVerificationResult.Accepted
-    } else {
-        AutoDubVerificationResult.Rejected
+        AutoDubResolvedCandidate(null, emptyMap(), false, AutoDubVerificationResult.Rejected)
     }
 }
 
-private fun PlayerScreenRuntime.selectAutoDubEmbeddedTrack(track: AudioTrack) {
+private fun PlayerScreenRuntime.selectAutoDubEmbeddedTrack(
+    track: AudioTrack,
+    attemptKey: String,
+) {
     if (autoDubJob?.isActive == true) {
         autoDubJob?.cancel()
         autoDubJob = null
     }
     autoDubJobKey = null
     autoDubSearching = false
+    autoDubPreparing = false
+    autoDubStartupGateReleasedAttemptKey = attemptKey
+    autoDubPreparedAttemptKey = attemptKey
+    autoDubVerifiedLanguageCode = null
+    autoDubLog.i {
+        "embedded track index=${track.index} label=${track.label.orEmpty()} language=${track.language.orEmpty()}"
+    }
     if (selectedAudioIndex != track.index) {
         isUserExplicitAudioSelection = true
         preferredAudioSelectionApplied = true

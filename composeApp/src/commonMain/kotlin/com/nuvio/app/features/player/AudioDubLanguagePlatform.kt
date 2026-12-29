@@ -17,6 +17,7 @@ internal interface AudioDubLanguageVerifier {
         url: String,
         headers: Map<String, String>,
         durationMs: Long,
+        timeoutMs: Long = 0L,
     ): String?
 }
 

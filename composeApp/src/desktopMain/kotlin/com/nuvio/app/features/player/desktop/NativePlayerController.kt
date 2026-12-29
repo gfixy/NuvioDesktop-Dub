@@ -1291,6 +1291,11 @@ internal class NativePlayerController(
         NativePlayerBridge.selectAudioTrack(current, trackId)
     }
 
+    override fun setExternalAudioUrl(url: String?) {
+        val current = handle.takeIf { it != 0L } ?: return
+        NativePlayerBridge.setExternalAudioUrl(current, url?.takeIf { it.isNotBlank() })
+    }
+
     override fun selectSubtitleTrack(index: Int) {
         activeExternalSubtitleUrl = null
         activeEmbeddedSubtitleKey = null

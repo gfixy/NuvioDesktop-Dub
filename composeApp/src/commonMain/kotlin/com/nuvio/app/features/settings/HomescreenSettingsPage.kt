@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -221,7 +222,9 @@ internal fun LazyListScope.catalogsSettingsContent(
             }
         }
         val entries = homescreenCatalogListEntries(items, followAddonsOrder)
-        itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
+        val keyedEntries = entries.withDuplicateSafeLazyKeys { it.key }
+        itemsIndexed(keyedEntries, key = { _, entry -> entry.lazyKey }) { index, keyedEntry ->
+            val entry = keyedEntry.value
             HomescreenCatalogListEntry(
                 entry = entry,
                 isFirst = index == 0,

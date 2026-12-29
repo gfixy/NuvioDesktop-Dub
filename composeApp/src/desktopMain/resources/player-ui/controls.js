@@ -1682,10 +1682,9 @@ const renderAudioAdjustments = () => {
     audioDubStatusText.textContent = showDubSearching ? dubSearchingLabel : "";
   }
   if (audioDubRejectButton) {
-    const dubRejectLabel = String(state.audioDubRejectLabel || "").trim();
-    const showReject = state.canRejectDub === true && Boolean(dubRejectLabel);
-    audioDubRejectButton.hidden = !showReject;
-    audioDubRejectButton.textContent = showReject ? dubRejectLabel : "";
+    // The only wrong-audio button sits on the screen, not inside the audio panel.
+    audioDubRejectButton.hidden = true;
+    audioDubRejectButton.textContent = "";
   }
 
   const showDelay = state.showAudioDelay === true;
@@ -3411,7 +3410,8 @@ const renderChrome = () => {
   root.classList.toggle("info-open", activeModal === "streamInfo");
   root.classList.toggle("source-visible", Boolean(!showError && !isPlaying && !state.isLoading && (state.streamTitle || state.providerName)));
   root.classList.toggle("cursor-hidden", !showError && !state.controlsVisible && !activeModal);
-  const showOpening = renderOpeningOverlay(showError);
+  const showOpening =   renderOpeningOverlay(showError);
+
   if (state.pauseOverlayEnabled || showError) renderPauseMetadataOverlay(showOpening || showError);
   syncParentalGuide(showOpening || showError);
 

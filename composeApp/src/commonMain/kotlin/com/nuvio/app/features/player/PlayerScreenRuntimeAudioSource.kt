@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.isDesktop
 import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
@@ -45,17 +46,34 @@ private suspend fun showAudioSourceUnavailable() {
 
 /**
  * Picks [stream] as the audio source for the video playing now; null goes back to the audio
- * tracks of the video source itself. The video and the playback position stay the same.
+ * tracks of the video source itself. The playback position is kept.
  * Direct links load at once; torrents, server links, Usenet releases and debrid links are
  * prepared first. [notifyOnApplied] tells the found-and-loaded message when it is ready.
+ * [userInitiated] stops auto dub for this playback so a manual pick is never overridden.
  */
 internal fun PlayerScreenRuntime.selectPlayerAudioSource(
     stream: StreamItem?,
     notifyOnApplied: Boolean = false,
+    userInitiated: Boolean = false,
 ) {
+    if (userInitiated) onManualAudioSourceSelected()
     if (stream == null) {
         applyPlayerAudioSource(stream = null, url = null)
         return
+    }
+    // When this stream is already playing as the main video, reuse its active playback source
+    // instead of starting a second session (which would conflict with P2P/torrent playback).
+    val currentMain = activeStream
+    if (currentMain != null) {
+        val currentKey = currentMain.playerSourceIdentityKey()
+        val streamKey = stream.playerSourceIdentityKey()
+        val sameAsMain = if (currentKey != null && streamKey != null) currentKey == streamKey else currentMain === stream
+        if (sameAsMain) {
+            // The stream playing as the main video brings its own audio; never attach its URL as
+            // a second external audio file (that re-reads the same stream and freezes the player).
+            applyPlayerAudioSource(stream = null, url = null)
+            return
+        }
     }
     val directUrl = stream.playableDirectUrl
     if (directUrl != null) {
@@ -169,6 +187,7 @@ internal fun PlayerScreenRuntime.clearPlayerAudioSource() {
     releaseAudioSourceUrl(activeSourceAudioUrl)
     activeSourceAudioUrl = null
     activeAudioSourceStream = null
+    autoDubVerifiedLanguageCode = null
     activeAudioSourceHeaders = emptyMap()
     audioSourceAutoSelectPending = false
     resetAudioSourceP2pSelection()
@@ -208,9 +227,13 @@ private fun PlayerScreenRuntime.applyPlayerAudioSource(stream: StreamItem?, url:
     } else {
         emptyMap()
     }
+    // Desktop attaches the external audio live to the running player, so changing the position
+    // keys there would reattach and reload the player (the source waits). Other platforms rebuild
+    // playback on audio-source changes and need the current position to resume from.
+    if (!isDesktop) {
+        activeInitialPositionMs = currentPositionMs
+        activeInitialProgressFraction = null
+    }
     audioSourceAutoSelectPending = normalizedUrl != null
     activeSourceAudioUrl = normalizedUrl
-    // The player restarts to join the video and the audio source; keep the current position.
-    activeInitialPositionMs = currentPositionMs
-    activeInitialProgressFraction = null
 }

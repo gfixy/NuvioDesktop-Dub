@@ -125,7 +125,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
     }
 
-    LaunchedEffect(activePlaybackKey, activeSourceUrl, activeSourceAudioUrl, activeSourceHeaders, activeSourceResponseHeaders) {
+    // Audio-only changes are applied live to the running player, so they must not reset playback.
+    LaunchedEffect(activePlaybackKey, activeSourceUrl, activeSourceHeaders, activeSourceResponseHeaders) {
         errorMessage = null
         playerController = null
         playerControllerSourceUrl = null
@@ -183,8 +184,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         }
     }
 
-    // Auto dub looks for the dub stream at once, in the same search the sources panel uses,
-    // so the film plays while the search finishes and nothing is searched twice.
+    // Auto dub looks for the dub stream at once, in the same search the sources panel uses.
+    // Playback waits for a short budget so the film opens with the dub; nothing is searched twice.
     LaunchedEffect(activePlaybackKey, activeSourceAudioUrl, playerSettingsUiState.autoDubLanguage) {
         prepareAutoDubSourceSearchIfNeeded()
     }
@@ -385,11 +386,11 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     LaunchedEffect(playerController, playerControllerSourceUrl, activeSourceUrl, activeSourceAudioUrl) {
         val controller = playerController ?: return@LaunchedEffect
         if (playerControllerSourceUrl != activeSourceUrl) return@LaunchedEffect
-        repeat(120) {
+        repeat(60) {
             if (playerController !== controller) return@LaunchedEffect
             refreshTracks()
             if (audioTracks.isNotEmpty() || !playbackSnapshot.isLoading) return@LaunchedEffect
-            delay(250)
+            delay(500)
         }
     }
 
@@ -401,10 +402,10 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     // keep looking for its track until it is selected.
     LaunchedEffect(playerController, audioSourceAutoSelectPending, activeSourceAudioUrl) {
         if (playerController == null || !audioSourceAutoSelectPending) return@LaunchedEffect
-        repeat(40) {
+        repeat(20) {
             refreshTracks()
             if (!audioSourceAutoSelectPending) return@LaunchedEffect
-            delay(250)
+            delay(500)
         }
         if (audioSourceAutoSelectPending) audioSourceAutoSelectPending = false
     }

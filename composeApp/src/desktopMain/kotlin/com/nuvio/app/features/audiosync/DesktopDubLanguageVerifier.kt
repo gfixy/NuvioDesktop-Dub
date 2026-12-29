@@ -14,9 +14,9 @@ import java.io.File
 import java.security.MessageDigest
 
 private const val DUB_LANGUAGE_SAMPLE_RATE = 16_000
-private const val DUB_CLIP_MS = 25_000L
-private const val SHORT_DUB_CLIP_MS = 20_000L
-private const val MIN_DECODED_CLIP_MS = 20_000L
+private const val DUB_CLIP_MS = 12_000L
+private const val SHORT_DUB_CLIP_MS = 8_000L
+private const val MIN_DECODED_CLIP_MS = 8_000L
 private const val MIN_DECODED_CLIP_SAMPLES = DUB_LANGUAGE_SAMPLE_RATE * MIN_DECODED_CLIP_MS / 1_000
 private const val DEFAULT_DURATION_ESTIMATE_MS = 45 * 60_000L
 private val CLIP_FRACTIONS = listOf(0.15, 0.5, 0.85)
@@ -59,30 +59,67 @@ internal object DesktopDubLanguageVerifier : AudioDubLanguageVerifier {
         url: String,
         headers: Map<String, String>,
         durationMs: Long,
+        timeoutMs: Long,
     ): String? = withContext(Dispatchers.IO) {
         val hash = sha256(cacheKey)
         readCache(hash)?.let { return@withContext it }
         val files = DesktopDubLanguageModel.files() ?: return@withContext null
-        val clips = sampleClips(url, headers, durationMs)
-        if (clips.isEmpty()) return@withContext "und"
-        val languages = clips.map { clip ->
-            if (clip.size < MIN_DECODED_CLIP_SAMPLES) {
+        val deadlineNanos = if (timeoutMs > 0L) {
+            System.nanoTime() + timeoutMs * 1_000_000L
+        } else {
+            Long.MAX_VALUE
+        }
+        var sampling = sampleClips(url, headers, durationMs, deadlineNanos)
+        // A timeout or a failed read says nothing about the language: report it as "cannot check
+        // now" and do not cache it, so the same file can be tried again.
+        if (sampling.timedOut) return@withContext null
+        // The video duration can differ from the audio file length (shorter dub cut, different
+        // episode length); sample again with the duration the file itself reports.
+        val actualDurationMs = sampling.fileDurationMs
+        if (
+            sampling.clips.size < 2 &&
+            actualDurationMs > 0L &&
+            durationMs > 0L &&
+            kotlin.math.abs(actualDurationMs - durationMs) * 10 > durationMs &&
+            System.nanoTime() < deadlineNanos
+        ) {
+            sampling = sampleClips(url, headers, actualDurationMs, deadlineNanos)
+            if (sampling.timedOut) return@withContext null
+        }
+        val clips = sampling.clips
+        if (clips.isEmpty()) return@withContext null
+        val languages = ArrayList<String?>(clips.size)
+        for (clip in clips) {
+            if (System.nanoTime() >= deadlineNanos) return@withContext null
+            languages += if (clip.size < MIN_DECODED_CLIP_SAMPLES) {
                 null
             } else {
                 detectClipLanguage(clip, files)
             }
         }
-        // At least two clips must agree on a language; otherwise the candidate is rejected and
-        // the next one is tried. The result (including "und") is cached so it is checked once.
-        val picked = pickDubLanguageFromClips(languages) ?: "und"
+        if (System.nanoTime() >= deadlineNanos) return@withContext null
+        // At least two clips must agree on a language; otherwise the result is undetermined.
+        val picked = pickDubLanguageFromClips(languages) ?: return@withContext null
         writeCache(hash, picked)
         picked
     }
 
-    private fun sampleClips(url: String, headers: Map<String, String>, durationMs: Long): List<FloatArray> {
+    private class SamplingResult(
+        val clips: List<FloatArray>,
+        val timedOut: Boolean,
+        val fileDurationMs: Long = 0L,
+    )
+
+    private fun sampleClips(
+        url: String,
+        headers: Map<String, String>,
+        durationMs: Long,
+        deadlineNanos: Long,
+    ): SamplingResult {
         val (clipMs, positions) = dubLanguageClipPositions(durationMs)
-        if (positions.isEmpty()) return emptyList()
-        val collector = ClipCollector()
+        if (positions.isEmpty()) return SamplingResult(emptyList(), timedOut = false)
+        if (System.nanoTime() >= deadlineNanos) return SamplingResult(emptyList(), timedOut = true)
+        val collector = ClipCollector(deadlineNanos)
         val request = AudioSyncSpotRequest(
             url = url,
             headers = headers,
@@ -96,9 +133,8 @@ internal object DesktopDubLanguageVerifier : AudioDubLanguageVerifier {
         val result = LibmpvSpotReader.read(request, collector)
         if (result.sampled <= 0) {
             log.d { "no dub language clips decoded (${result.failure ?: "no audio"})" }
-            return emptyList()
         }
-        return collector.clips
+        return SamplingResult(collector.clips, collector.timedOut, collector.fileDurationMs)
     }
 
     private fun detectClipLanguage(samples: FloatArray, files: DesktopDubLanguageModel.ModelFiles): String? {
@@ -196,12 +232,26 @@ internal object DesktopDubLanguageVerifier : AudioDubLanguageVerifier {
             .digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    private class ClipCollector : AudioSyncSpotSink {
+    private class ClipCollector(private val deadlineNanos: Long) : AudioSyncSpotSink {
         val clips = ArrayList<FloatArray>()
-        private var samples = FloatArray(DUB_LANGUAGE_SAMPLE_RATE * 25)
+        private var samples = FloatArray(DUB_LANGUAGE_SAMPLE_RATE * 12)
         private var size = 0
+        var timedOut = false
+            private set
+        var fileDurationMs = 0L
+            private set
 
-        override fun isCancelled(): Boolean = false
+        override fun onFileDuration(durationMs: Long) {
+            if (durationMs > 0L) fileDurationMs = durationMs
+        }
+
+        override fun isCancelled(): Boolean {
+            if (System.nanoTime() >= deadlineNanos) {
+                timedOut = true
+                return true
+            }
+            return false
+        }
 
         override fun onPcm(samples: FloatArray, count: Int, sampleRate: Int, timeUs: Long) {
             if (count <= 0) return
@@ -217,7 +267,7 @@ internal object DesktopDubLanguageVerifier : AudioDubLanguageVerifier {
 
         override fun onSpotEnd() {
             if (size > 0) clips.add(samples.copyOf(size))
-            samples = FloatArray(DUB_LANGUAGE_SAMPLE_RATE * 25)
+            samples = FloatArray(DUB_LANGUAGE_SAMPLE_RATE * 12)
             size = 0
         }
     }

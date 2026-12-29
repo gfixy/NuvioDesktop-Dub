@@ -164,6 +164,7 @@ static jstring javaStringFromNSString(JNIEnv *env, NSString *value) {
 - (NSString *)audioTracksJson;
 - (NSString *)subtitleTracksJson;
 - (void)selectAudioTrackId:(int)trackId;
+- (void)setExternalAudioUrl:(NSString *)url;
 - (void)setAudioLanguages:(NSString *)languages;
 - (void)selectSubtitleTrackId:(int)trackId;
 - (void)addSubtitleUrl:(NSString *)url;
@@ -2618,6 +2619,26 @@ static void nuvioMpvWakeup(void *ctx) {
     mpv_set_property(_mpv, "sid", MPV_FORMAT_INT64, &id);
 }
 
+- (void)setExternalAudioUrl:(NSString *)url {
+    if (!_mpv) return;
+    long long count = [self int64Property:"track-list/count" fallback:0];
+    for (long long index = count - 1; index >= 0; index--) {
+        NSString *typeKey = [NSString stringWithFormat:@"track-list/%lld/type", index];
+        NSString *externalKey = [NSString stringWithFormat:@"track-list/%lld/external", index];
+        NSString *idKey = [NSString stringWithFormat:@"track-list/%lld/id", index];
+        NSString *type = [self stringProperty:typeKey.UTF8String fallback:@""];
+        BOOL external = [self flagProperty:externalKey.UTF8String fallback:NO];
+        if ([type isEqualToString:@"audio"] && external) {
+            long long trackId = [self int64Property:idKey.UTF8String fallback:-1];
+            if (trackId >= 0) {
+                [self command:@[@"audio-remove", [NSString stringWithFormat:@"%lld", trackId]]];
+            }
+        }
+    }
+    if (url.length == 0) return;
+    [self command:@[@"audio-add", url, @"select"]];
+}
+
 - (void)addSubtitleUrl:(NSString *)url {
     if (!_mpv || url.length == 0) return;
     [self command:@[@"sub-add", url, @"select"]];
@@ -3877,6 +3898,22 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_selectAudioTrack(
     MpvWebPlayer *player = (__bridge MpvWebPlayer *)(void *)(intptr_t)handle;
     runOnMainAsync(^{
         [player selectAudioTrackId:(int)trackId];
+    });
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setExternalAudioUrl(
+    JNIEnv *env,
+    jobject /* bridge */,
+    jlong handle,
+    jstring url
+) {
+    if (handle == 0) return;
+    MpvWebPlayer *player = (__bridge MpvWebPlayer *)(void *)(intptr_t)handle;
+    std::string value = jstringToString(env, url);
+    NSString *audioUrl = value.empty() ? @"" : [NSString stringWithUTF8String:value.c_str()];
+    runOnMainAsync(^{
+        [player setExternalAudioUrl:audioUrl ?: @""];
     });
 }
 

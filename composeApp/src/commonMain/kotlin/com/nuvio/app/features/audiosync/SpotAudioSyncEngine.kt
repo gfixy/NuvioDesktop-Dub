@@ -52,6 +52,9 @@ internal interface AudioSyncSpotSink {
     fun onPcm(samples: FloatArray, count: Int, sampleRate: Int, timeUs: Long)
 
     fun onSpotEnd()
+
+    /** Duration of the opened file when the reader can read it; 0 when unknown. */
+    fun onFileDuration(durationMs: Long) {}
 }
 
 internal interface AudioSyncSpotReader {

@@ -400,12 +400,26 @@ internal class PlayerScreenRuntime(
     var audioAutoSyncJob: Job? = null
     var autoDubJob: Job? = null
     var autoDubJobKey: String? = null
+    /** True while the initial dub preparation runs; playback waits for the dub before it starts. */
+    var autoDubPreparing by mutableStateOf(false)
+    /** Attempt identity whose initial playback hold is over; later retries never hold playback. */
+    var autoDubStartupGateReleasedAttemptKey: String? = null
+    /** Attempt identity where the viewer picked the audio source; auto dub leaves it alone. */
+    var autoDubManualOverrideAttemptKey: String? = null
+    /** Attempt identity whose preparation finished; repeated track refreshes do not restart it. */
+    var autoDubPreparedAttemptKey: String? = null
     /** True while the dub search is running or about to load a found dub. */
     var autoDubSearching by mutableStateOf(false)
     /** Stream picked by auto dub as the audio source; null when the viewer picked it. */
     var autoDubActiveStreamKey: String? = null
+    /** Language verified from the selected dub audio, used for the audio panel label. */
+    var autoDubVerifiedLanguageCode: String? = null
     /** Streams whose audio file turned out not to be in the wanted language. */
     val autoDubRejectedStreamKeys = mutableSetOf<String>()
+    /** Streams already listened to by auto dub, per title and episode, to keep a per-item limit. */
+    val autoDubTriedStreamKeysByItem = mutableMapOf<String, MutableSet<String>>()
+    /** Items where the "dub not found" message was already shown. */
+    val autoDubNotFoundNotifiedKeys = mutableSetOf<String>()
     var audioAutoSyncAppliedDelayMs: Int? = null
     var audioAutoSyncPreviousDelayMs: Int? = null
     var audioOutputKey: String? = null

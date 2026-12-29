@@ -64,9 +64,11 @@ class AutoDubSelectionTest {
         val turkish = testStream("Film 2024 1080p Dublaj", "https://example.com/tr-dub")
         val german = testStream("Film 2024 1080p Almanca Dublaj", "https://example.com/de-dub")
 
-        assertEquals(15, turkish.autoDubScore("tr"))
+        // "Dublaj" alone is tried as a Turkish candidate, but the panel does not label it Turkish
+        // until the audio itself is verified.
+        assertEquals(6, turkish.autoDubScore("tr"))
         assertEquals(0, german.autoDubScore("tr"))
-        assertEquals("tr", turkish.detectedAudioLanguageCode())
+        assertNull(turkish.detectedAudioLanguageCode())
     }
 
     @Test
@@ -313,6 +315,124 @@ class AutoDubSelectionTest {
         assertNull(nextEpisodeDubPrefetchKey(AudioLanguageOption.ORIGINAL, "series", "tt1:1:2", 1, 2))
         assertNull(nextEpisodeDubPrefetchKey("tr", "", "tt1:1:2", 1, 2))
         assertNull(nextEpisodeDubPrefetchKey("tr", "series", " ", 1, 2))
+    }
+
+    @Test
+    fun flagEmojiInStreamOrProviderNameCountsAsThatLanguage() {
+        val turkishFlag = testStream("Film 2024 1080p 🇹🇷", "https://example.com/flag")
+        val turkishDub = testStream("Film 2024 1080p 🇹🇷 Dublaj", "https://example.com/flag-dub")
+        val turkishAddon = testStream(
+            "Film 2024 1080p",
+            "https://example.com/flag-addon",
+            addonName = "🇹🇷 Dizipod",
+        )
+        val englishFlag = testStream("Film 2024 1080p 🇬🇧", "https://example.com/uk-flag")
+        val subtitleOnly = testStream(
+            "Film 2024 1080p 🇹🇷 Altyazılı",
+            "https://example.com/flag-sub",
+        )
+
+        assertEquals("tr", turkishFlag.detectedAudioLanguageCode())
+        assertEquals(10, turkishFlag.autoDubScore("tr"))
+        assertEquals(15, turkishDub.autoDubScore("tr"))
+        // A flag in the addon name describes the provider, not the audio of this stream.
+        assertNull(turkishAddon.detectedAudioLanguageCode())
+        assertEquals(0, turkishAddon.autoDubScore("tr"))
+        assertTrue(turkishAddon.isAutoDubUnlabeledCandidate())
+        assertEquals("en", englishFlag.detectedAudioLanguageCode())
+        assertEquals(0, englishFlag.autoDubScore("tr"))
+        assertNull(subtitleOnly.detectedAudioLanguageCode())
+        assertEquals(0, subtitleOnly.autoDubScore("tr"))
+        assertFalse(subtitleOnly.isAutoDubUnlabeledCandidate())
+    }
+
+    @Test
+    fun silentTestCandidatesTryNamedTurkishFirstThenUnlabeledProviders() {
+        val namedDub = testStream(
+            "Film 2024 1080p 🇹🇷 Dublaj",
+            "https://example.com/named-dub",
+            addonName = "Provider",
+        )
+        val namedPlain = testStream(
+            "Film 2024 1080p Türkçe",
+            "https://example.com/named-plain",
+            addonName = "Provider",
+        )
+        val dizipod = testStream(
+            "Film 2024 1080p",
+            "https://example.com/dizipod",
+            addonName = "Dizipod",
+        )
+        val powerSinema = testStream(
+            "Film 2024 1080p",
+            "https://example.com/power",
+            addonName = "PowerSinema",
+        )
+        val german = testStream(
+            "Film 2024 1080p Almanca Dublaj",
+            "https://example.com/de-dub",
+            addonName = "Provider",
+        )
+        val subtitleOnly = testStream(
+            "Film 2024 1080p Türkçe Altyazılı",
+            "https://example.com/sub-only",
+            addonName = "Provider",
+        )
+        val playing = testStream("Film 2024 1080p WEB-DL", "https://example.com/playing")
+
+        val candidates = pickAutoDubTestCandidates(
+            streams = listOf(powerSinema, german, dizipod, subtitleOnly, namedPlain, namedDub, playing),
+            targetLanguage = "tr",
+            activeStream = playing,
+        )
+
+        // Every playable candidate is checked one by one: named target language first, unlabeled
+        // next, then differently labeled sources (their titles may lie about the spoken language).
+        assertEquals(
+            listOf(
+                namedDub.url,
+                namedPlain.url,
+                powerSinema.url,
+                dizipod.url,
+                german.url,
+                subtitleOnly.url,
+            ),
+            candidates.map { it.stream.url },
+        )
+        assertTrue(candidates.take(2).all { it.score > 0 })
+        assertTrue(candidates.drop(2).all { it.score == 0 })
+    }
+
+    @Test
+    fun silentTestCandidatesStopAtMaxAttemptsAndSkipExcludedKeys() {
+        val streams = (0 until 60).map { index ->
+            testStream(
+                "Film 1080p $index",
+                "https://example.com/provider-$index",
+                addonName = "Dizipod",
+            )
+        }
+        val firstKey = streams.first().playerSourceIdentityKey() ?: streams.first().streamLabel
+
+        val withoutFirst = pickAutoDubTestCandidates(
+            streams = streams,
+            targetLanguage = "tr",
+            activeStream = null,
+            excludedKeys = setOf(firstKey),
+        )
+        val limited = pickAutoDubTestCandidates(
+            streams = streams,
+            targetLanguage = "tr",
+            activeStream = null,
+            limit = 2,
+        )
+
+        assertEquals(AutoDubMaxCandidateAttempts, withoutFirst.size)
+        assertFalse(withoutFirst.any { it.stream.url == streams.first().url })
+        assertEquals(streams[1].url, withoutFirst.first().stream.url)
+        assertEquals(2, limited.size)
+        assertEquals(300_000L, AutoDubPreparationTimeoutMs)
+        assertEquals(30_000L, AutoDubCandidateTimeoutMs)
     }
 
     @Test

@@ -604,49 +604,24 @@ test("audio panel keeps the requested dub switches and audio adjustments", async
   ]);
 });
 
-test("dub search status and reject action stay in sync with the audio panel", async t => {
+test("no wrong-audio button shows on the video", async t => {
   const page = await player(t);
 
   assert.equal(await page.locator("#dubSearchStatus").count(), 0);
+  assert.equal(await page.locator("#dubWrongAudioButton").count(), 0);
 
   await page.evaluate(state => window.playerControls(state), {
     ...audioPanelState,
-    audioDubSearching: true,
-    audioDubSearchingLabel: "Dublaj aranıyor…",
     canRejectDub: true,
-    audioDubRejectLabel: "Bu Türkçe değil",
+    audioDubRejectLabel: "Ses yanlış",
   });
+
+  assert.equal(await page.locator("#dubWrongAudioButton").count(), 0);
   await page.click('.action[data-command="audio"]');
   await controlEvents(page);
-
   const modal = page.locator("#audioModal");
   assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0.46)");
-  const panel = page.locator("#audioModal .track-panel");
-  assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
-  assert.equal(await panel.evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
-  assert.equal(await panel.evaluate(el => getComputedStyle(el).boxShadow), "none");
-
-  const status = page.locator("#audioDubStatus");
-  const reject = page.locator("#audioDubRejectButton");
-  assert.equal(await status.isVisible(), true);
-  assert.equal(await page.locator("#audioDubStatusText").textContent(), "Dublaj aranıyor…");
-  assert.equal(await reject.isVisible(), true);
-  assert.equal(await reject.textContent(), "Bu Türkçe değil");
-  await reject.click();
-  assert.deepEqual(await controlEvents(page), [
-    { type: "audioDubReject", value: 0 },
-  ]);
-
-  await page.evaluate(() => window.playerControls({
-    audioDubSearching: false,
-    audioDubSearchingLabel: "",
-    canRejectDub: false,
-    audioDubRejectLabel: "",
-  }));
-  assert.equal(await status.isVisible(), false);
-  assert.equal(await reject.isVisible(), false);
-  assert.equal(await page.locator("#audioDubStatusText").textContent(), "");
-  assert.equal(await reject.textContent(), "");
+  assert.equal(await page.locator("#audioDubRejectButton").isVisible(), false);
 });
 
 test("audio adjustment buttons disable at their limits and while center mix is unavailable", async t => {
